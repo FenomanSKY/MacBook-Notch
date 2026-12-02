@@ -1,9 +1,10 @@
 # [Diubah oleh Gemini - 2026-11-28] Manifest app crate Tauri 2 Glass Island (tanpa [workspace]).
 # [Diubah oleh Gemini - 2026-11-29] Tambah fitur Win32_System_DataExchange (windows 0.62 offline) untuk clipboard_read v5.
 # [Diubah oleh Gemini - 2026-11-29] Tambah target bin glass-island-guard dan fitur Win32 Registry/Threading/Accessibility/Input/SystemInformation untuk modul Guard v7.
+# [Diubah oleh Gemini - 2026-12-02] Bump versi rilis 0.1.1 (indikator tengah kustom MacBook Notch tanpa lensa kamera palsu).
 [package]
 name = "drop-panels"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 default-run = "drop-panels"
 description = "Drop Panels (dulu Glass Island) — widget pulau interaktif Windows 11 (Tauri 2 + Rust)"

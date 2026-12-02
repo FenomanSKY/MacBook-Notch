@@ -110,6 +110,8 @@ export interface Price { input: number; output: number; cacheRead: number; cache
 export type BowlStyle = "liquid-glass" | "apple-notch" | "titanium";
 export type BowlDensity = "clean" | "dense";
 export type LayoutMode = "bowl" | "macbook-notch";
+// [Diubah oleh Gemini - 2026-12-02] Indikator tengah notch idle yang dapat diatur pengguna (pengganti titik kamera palsu).
+export type NotchIdleIndicator = "clock" | "clock-weather" | "weather" | "system" | "notifications" | "none";
 export type BloomState = "idle" | "music" | "notif" | "focus" | "task" | "reminder" | "violation" | "low-battery";
 
 export interface Settings {
@@ -130,6 +132,7 @@ export interface Settings {
     bowlDensity?: BowlDensity;
     layoutMode?: LayoutMode;
     notchStyle?: BowlStyle;
+    notchIdleIndicator?: NotchIdleIndicator;
     position?: IslandPosition;
   };
   behavior: {

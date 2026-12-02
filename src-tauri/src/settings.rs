@@ -180,6 +180,9 @@ pub struct AppearanceSettings {
     pub layout_mode: LayoutMode,
     #[serde(default = "default_notch_style", deserialize_with = "deserialize_notch_style")]
     pub notch_style: BowlStyle,
+    // [Diubah oleh Gemini - 2026-12-02] Indikator tengah notch idle yang dapat diatur pengguna (pengganti lensa kamera palsu).
+    #[serde(default)]
+    pub notch_idle_indicator: NotchIdleIndicator,
     #[serde(default)]
     pub idle_style: IdleStyle,
     #[serde(default)]
@@ -299,6 +302,33 @@ fn deserialize_notch_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result
     })
 }
 
+// [Diubah oleh Gemini - 2026-12-02] Pilihan indikator tengah Apple MacBook Notch (jam/cuaca/CPU-RAM/notifikasi/polos).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotchIdleIndicator {
+    #[default]
+    Clock,
+    ClockWeather,
+    Weather,
+    System,
+    Notifications,
+    None,
+}
+
+impl<'de> Deserialize<'de> for NotchIdleIndicator {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("clock-weather") => Self::ClockWeather,
+            Some("weather") => Self::Weather,
+            Some("system") => Self::System,
+            Some("notifications") => Self::Notifications,
+            Some("none") => Self::None,
+            _ => Self::Clock,
+        })
+    }
+}
+
 // [Diubah oleh Gemini - 2026-12-01] Kepadatan isi mangkok hover v18: Clean (2 baris) atau Dense (3 baris dengan sela 12 px).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -344,6 +374,7 @@ impl Default for AppearanceSettings {
             bowl_density: BowlDensity::Clean,
             layout_mode: LayoutMode::default(),
             notch_style: default_notch_style(),
+            notch_idle_indicator: NotchIdleIndicator::Clock,
             idle_style: IdleStyle::Glowline,
             glow_color: None,
             scale: 1.0,
@@ -988,14 +1019,16 @@ fn layout_preset_and_saved_layout_are_independent() {
     assert_eq!(legacy.appearance.layout_mode, LayoutMode::Bowl);
     assert_eq!(legacy.appearance.bowl_style, BowlStyle::Titanium);
     assert_eq!(legacy.appearance.notch_style, BowlStyle::AppleNotch);
-    let stored = parse_saved_settings(r#"{"appearance":{"layoutMode":"macbook-notch","notchStyle":"liquid-glass","position":"left-center"}}"#).unwrap();
+    let stored = parse_saved_settings(r#"{"appearance":{"layoutMode":"macbook-notch","notchStyle":"liquid-glass","notchIdleIndicator":"system","position":"left-center"}}"#).unwrap();
     assert_eq!(stored.appearance.position, IslandPosition::LeftCenter);
+    assert_eq!(stored.appearance.notch_idle_indicator, NotchIdleIndicator::System);
     assert_eq!(stored.appearance.position.for_layout(stored.appearance.layout_mode), IslandPosition::TopLeft);
     let json = serde_json::to_string(&stored).unwrap();
     assert_eq!(parse_saved_settings(&json).unwrap().appearance, stored.appearance);
-    let invalid = parse_saved_settings(r#"{"appearance":{"layoutMode":42,"notchStyle":"unknown"}}"#).unwrap();
+    let invalid = parse_saved_settings(r#"{"appearance":{"layoutMode":42,"notchStyle":"unknown","notchIdleIndicator":"camera"}}"#).unwrap();
     assert_eq!(invalid.appearance.layout_mode, LayoutMode::Bowl);
     assert_eq!(invalid.appearance.notch_style, BowlStyle::AppleNotch);
+    assert_eq!(invalid.appearance.notch_idle_indicator, NotchIdleIndicator::Clock);
 }
 
 pub fn load_settings(config_dir: &Path) -> Settings {

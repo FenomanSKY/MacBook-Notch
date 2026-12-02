@@ -4,7 +4,7 @@ import { voicePreferences, type VoicePreferences } from "./voice";
 import { bindLauncher } from "./launcher";
 import { bindMenu, menuSection } from "./settings-menu";
 import { pageOf, pager } from "./paging";
-import { hexGlow, neutralGlow, normalizeBowlDensity, normalizeBowlStyle, normalizeLayoutMode, normalizeNotchStyle, type SurfaceAppearance } from "./appearance";
+import { hexGlow, neutralGlow, normalizeBowlDensity, normalizeBowlStyle, normalizeLayoutMode, normalizeNotchIdleIndicator, normalizeNotchStyle, type SurfaceAppearance } from "./appearance";
 import type { AppEntry, NotifyAccess, Price, Settings } from "./contract";
 import { escape } from "./format";
 import { icon } from "./icons";
@@ -113,6 +113,14 @@ export function renderSettings(settings: Settings): string {
             ${select("theme", t("theme"), appearance.theme, [["auto", t("system_default")], ["dark", t("dark")], ["light", t("light")]])}
             ${select("palette", t("palette"), appearance.palette ?? "solid", [["solid", t("solid")], ["mono", t("monochrome")], ["classic", t("classic")], ["glass", t("glass")]])}
             ${select("surface", t("widget_style"), appearance.surface, [["glass", t("glass")], ["clear", t("transparent")]])}
+            ${select("notchIdleIndicator", t("notch_idle_indicator"), normalizeNotchIdleIndicator(appearance.notchIdleIndicator), [
+              ["clock", t("notch_ind_clock")],
+              ["clock-weather", t("notch_ind_clock_weather")],
+              ["weather", t("notch_ind_weather")],
+              ["system", t("notch_ind_system")],
+              ["notifications", t("notch_ind_notifications")],
+              ["none", t("notch_ind_none")],
+            ])}
             ${select("idleStyle", t("idle_style"), appearance.idleStyle, [["glowline", t("glow_line")], ["droplet", t("pill")]])}
             ${select("position", t("widget_position"), appearance.position ?? "top-center", [
               ["top-left", t("top_left")], ["top-center", t("top_center")], ["top-right", t("top_right")],
@@ -267,6 +275,7 @@ export function bindSettings(form: HTMLFormElement, submit: (value: Settings) =>
     bowlDensity: normalizeBowlDensity(value("bowlDensity")),
     layoutMode: normalizeLayoutMode(value("layoutMode")),
     notchStyle: normalizeNotchStyle(value("notchStyle")),
+    notchIdleIndicator: normalizeNotchIdleIndicator(value("notchIdleIndicator")),
   });
   const checked = (name: string) => input(name).checked;
   const number = (name: string) => input(name).valueAsNumber;
@@ -391,7 +400,8 @@ export function bindSettings(form: HTMLFormElement, submit: (value: Settings) =>
     if (event.target === input("bloomIntensity") || event.target === input("bloomColor") || event.target === input("bloomMode")) showBloom();
     if (event.target === input("palette") || event.target === input("surface") || event.target === input("surfaceOpacity")
       || event.target === input("bowlStyle") || event.target === input("bowlDensity")
-      || event.target === input("layoutMode") || event.target === input("notchStyle")) preview(surfaceAppearance());
+      || event.target === input("layoutMode") || event.target === input("notchStyle")
+      || event.target === input("notchIdleIndicator")) preview(surfaceAppearance());
   });
 
   form.addEventListener("submit", async event => {

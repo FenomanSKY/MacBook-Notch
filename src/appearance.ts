@@ -1,7 +1,8 @@
 import { normalizeLanguage } from "./i18n";
 // [Diubah oleh Gemini - 2026-11-29] Dipindahkan dari src/v6/appearance.ts untuk menyatukan satu sumber kebenaran di src/.
 // [Diubah oleh Gemini - 2026-12-01] Tambah normalisasi bowlStyle/bowlDensity v18 & resolver warna garis bloom reaktif lintas kondisi (pelanggaran/notif/pengingat/musik+equalizer/fokus/tugas/baterai).
-import type { AudioSession, BloomState, BowlDensity, BowlStyle, IslandPosition, LayoutMode, MediaState, Settings, SourceKind, SystemStats } from "./contract";
+// [Diubah oleh Gemini - 2026-12-02] Tambah normalisasi notchIdleIndicator untuk indikator tengah Apple MacBook Notch yang dapat diatur pengguna.
+import type { AudioSession, BloomState, BowlDensity, BowlStyle, IslandPosition, LayoutMode, MediaState, NotchIdleIndicator, Settings, SourceKind, SystemStats } from "./contract";
 import { clamp } from "./format";
 import { liftAccent } from "./glow-lift";
 
@@ -14,7 +15,7 @@ export function hexGlow(value: unknown): string | null {
   return typeof value === "string" && /^#[\da-f]{6}$/i.test(value) ? value.toUpperCase() : null;
 }
 
-export type SurfaceAppearance = Pick<Settings["appearance"], "surface" | "surfaceOpacity" | "palette" | "bowlStyle" | "bowlDensity" | "layoutMode" | "notchStyle">;
+export type SurfaceAppearance = Pick<Settings["appearance"], "surface" | "surfaceOpacity" | "palette" | "bowlStyle" | "bowlDensity" | "layoutMode" | "notchStyle" | "notchIdleIndicator">;
 
 export const defaultLayoutMode: LayoutMode =
   typeof __GI_DEFAULT_LAYOUT__ === "undefined" ? "bowl" : __GI_DEFAULT_LAYOUT__;
@@ -25,6 +26,19 @@ export function normalizeLayoutMode(value: unknown): LayoutMode {
 
 export function normalizeNotchStyle(value: unknown): BowlStyle {
   return value === "liquid-glass" || value === "titanium" ? value : "apple-notch";
+}
+
+export function normalizeNotchIdleIndicator(value: unknown): NotchIdleIndicator {
+  switch (value) {
+    case "clock-weather":
+    case "weather":
+    case "system":
+    case "notifications":
+    case "none":
+      return value;
+    default:
+      return "clock";
+  }
 }
 
 export function layoutPosition(position: IslandPosition = "top-center", layout?: LayoutMode): IslandPosition {
@@ -55,6 +69,7 @@ export function normalizeAppearance(appearance: Settings["appearance"]): Setting
     bowlDensity: normalizeBowlDensity(appearance.bowlDensity),
     layoutMode: normalizeLayoutMode(appearance.layoutMode),
     notchStyle: normalizeNotchStyle(appearance.notchStyle),
+    notchIdleIndicator: normalizeNotchIdleIndicator(appearance.notchIdleIndicator),
     language: normalizeLanguage(appearance.language),
     position: appearance.position && positions.includes(appearance.position) ? appearance.position : "top-center",
     idleStyle: appearance.idleStyle === "droplet" ? "droplet" : "glowline",

@@ -1,3 +1,4 @@
+/* [Diubah oleh Gemini - 2026-12-02] Hapus lensa kamera palsu notch; tambah gaya indikator tengah configurable (jam/cuaca/CPU-RAM/notifikasi/polos) dengan kontras AAA & ruang Live Wings aman. */
 .notch-backdrop, .notch-outline, .notch-privacy-slot { display: none; }
 
 .appearance-layout {
@@ -7,7 +8,7 @@
   align-items: end;
   gap: 2px 10px;
 }
-#island .appearance-grid:has([name=layoutMode] option[value=bowl]:checked) label:has([name=notchStyle]),
+#island .appearance-grid:has([name=layoutMode] option[value=bowl]:checked) label:has(:is([name=notchStyle], [name=notchIdleIndicator])),
 #island .appearance-grid:has([name=layoutMode] option[value=macbook-notch]:checked) label:has(:is([name=bowlStyle], [name=idleStyle], [name=position])),
 .position-snap[data-layout-mode=macbook-notch] button:not([data-snap-position^=top-]) { display: none; }
 
@@ -15,6 +16,8 @@
   --notch-fill: var(--glass-mid);
   --notch-border: var(--rim-stroke);
   --notch-highlight: rgb(255 255 255 / .09);
+  --notch-indicator-ink: var(--text);
+  --notch-indicator-muted: var(--muted);
 }
 
 #island[data-layout-mode=macbook-notch][data-theme=light] {
@@ -25,6 +28,8 @@
   --notch-fill: #000;
   --notch-border: rgb(255 255 255 / .2);
   --notch-highlight: rgb(255 255 255 / .1);
+  --notch-indicator-ink: #f0f4fb;
+  --notch-indicator-muted: #b6c4d6;
 }
 
 #island[data-layout-mode=macbook-notch][data-view=idle][data-bowl-style=apple-notch] .status-live {
@@ -80,31 +85,39 @@
   display: grid;
   place-items: center;
   height: 30px;
+  padding: 0 14px;
   cursor: pointer;
   touch-action: none;
 }
 #island[data-layout-mode=macbook-notch][data-view=idle]:not([data-notch-wings="0"]) .idle-button { height: 32px; }
 #island[data-layout-mode=macbook-notch] .idle-button:focus-visible { outline: none; }
-#island[data-layout-mode=macbook-notch] .idle-button:focus-visible .notch-camera {
+#island[data-layout-mode=macbook-notch] .idle-button:focus-visible .notch-indicator {
   outline: 1px solid var(--status-fill);
-  outline-offset: 4px;
+  outline-offset: 3px;
+  border-radius: 6px;
 }
 
-.notch-camera {
-  display: grid;
-  place-items: center;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  border: 1px solid #363a45;
-  background: #151922;
+.notch-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--notch-indicator-ink);
+  font: 600 11px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
 }
-.notch-camera i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 36% 29%, #7585a8 0, #273553 35%, #080b13 76%);
-}
+.notch-indicator time,
+.notch-indicator strong { font-weight: 650; }
+.notch-indicator svg { flex: none; opacity: .92; }
+.notch-ind-pair { display: inline-flex; align-items: center; gap: 3px; }
+.notch-ind-label { color: var(--notch-indicator-muted); font-size: 9.5px; font-weight: 600; letter-spacing: .02em; }
+.notch-ind-sep { color: var(--notch-indicator-muted); opacity: .78; }
+.notch-indicator[data-notch-indicator=notifications][data-has-unread=true] svg { color: var(--glow); opacity: 1; }
+.notch-indicator[data-compact] { gap: 4px; font-size: 10.5px; }
 
 #island[data-layout-mode=macbook-notch] .status-live {
   position: absolute;
@@ -112,13 +125,16 @@
   width: 100%;
   height: 32px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 38px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 74px minmax(0, 1fr);
   align-items: center;
   gap: 0;
   padding: 0 17px;
   clip-path: var(--notch-clip, none);
   background: transparent;
   border: 0;
+}
+#island[data-layout-mode=macbook-notch][data-notch-indicator=none] .status-live {
+  grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
 }
 .notch-wing-left, .notch-wing-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .notch-wing-left { grid-column: 1; }

@@ -54,8 +54,8 @@ import type { FileTools } from "./file-tools";
 import { dropMarkup, paintDropTargets } from "./file-drop-ui";
 import { routeDrop } from "./file-drop";
 import { renderShelf } from "./shelf";
-import { clamp, clock, escape, percent, position } from "./format";
-import { glowColor, layoutPosition, normalizeAppearance, normalizeBowlDensity, normalizeBowlStyle, normalizeLayoutMode, normalizeNotchStyle, resolveBloomSignal, sourcePeak, sourceSession, type SurfaceAppearance } from "./appearance";
+import { clamp, clock, escape, percent, position, temperature } from "./format";
+import { glowColor, layoutPosition, normalizeAppearance, normalizeBowlDensity, normalizeBowlStyle, normalizeLayoutMode, normalizeNotchIdleIndicator, normalizeNotchStyle, resolveBloomSignal, sourcePeak, sourceSession, type SurfaceAppearance } from "./appearance";
 import { backend, mock, mockMeta, publishBeatVisual, type Feed, type FileDrop, type Receive } from "./backend";
 import type { AppEntry, AudioDevice, BeatVisual, DeviceConnection, HoverItem, IslandShape, MasterAudio, MediaAction, MediaState, NetworkStats, NotificationItem, ShelfItem, Snapshot, SystemHud, SystemStats, Settings } from "./contract";
 import { hoverMarkup, updateHoverDevice, updateHoverNetwork, updateHoverTime, updateHoverWeather } from "./hover";
@@ -69,7 +69,7 @@ import type { SettingsCategory } from "./settings";
 import { anchorFor, bowlArcOverlay, dropZone, edgeGap, frameInterval, glass, hoverWidth, inwardDistance, IslandMorph, mockBeatArc, onIdleLine, pullThresholds, type View } from "./shape";
 import { bindSpotlight } from "./spotlight";
 import { motionDuration, motionEasing } from "./interaction-motion";
-import { insideNotch, notchHover, notchOverlay, notchToastRow } from "./notch";
+import { insideNotch, notchHover, notchOverlay, notchToastRow, notchWingsWidth, renderNotchIndicator } from "./notch";
 
 const initialDefaults = defaultSettings();
 setLanguage(initialDefaults.appearance.language);
@@ -439,6 +439,7 @@ function applyAppearance(): void {
   host.dataset.bowlStyle = isNotch()
     ? normalizeNotchStyle(preview?.notchStyle ?? data.settings.appearance.notchStyle)
     : normalizeBowlStyle(preview?.bowlStyle ?? data.settings.appearance.bowlStyle);
+  host.dataset.notchIndicator = normalizeNotchIdleIndicator(preview?.notchIdleIndicator ?? data.settings.appearance.notchIdleIndicator);
   host.dataset.bowlDensity = normalizeBowlDensity(preview?.bowlDensity ?? data.settings.appearance.bowlDensity);
   host.dataset.position = layoutPosition(data.settings.appearance.position, normalizeLayoutMode(host.dataset.layoutMode));
   const anchor = anchorFor(host.dataset.position);
@@ -587,6 +588,7 @@ function paintBadge(badge: HTMLButtonElement | null): void {
   const count = notifications.unreadCount(notificationAllowed);
   if (!count) lastNotifAccent = null;
   if (notificationDot.hidden !== !count) notificationDot.hidden = !count;
+  if (view === "idle" && isNotch()) paintIdlePill();
   if (!badge) return;
   if (badge.hidden !== !count) badge.hidden = !count;
   if (!count) return;
@@ -710,8 +712,11 @@ function paintLiveStatus(): void {
   edgeStatus.live(notch && !slot && view !== "idle" ? [] : shown, notch && view !== "idle" ? 0 : finished, notch, slot);
   if (notch && view === "idle") {
     const count = indicators.length + Number(finished > 0);
-    const width = String(count ? count > 3 ? 316 : 280 : 0);
-    if (host.dataset.notchWings !== width) host.dataset.notchWings = width;
+    const indicatorMode = normalizeNotchIdleIndicator(preview?.notchIdleIndicator ?? data.settings.appearance.notchIdleIndicator);
+    const width = String(notchWingsWidth(count, indicatorMode));
+    const wingsChanged = host.dataset.notchWings !== width;
+    if (wingsChanged) host.dataset.notchWings = width;
+    if (wingsChanged) paintIdlePill();
     sizeNotch();
   }
 }
@@ -754,14 +759,42 @@ function paintActivity(): void {
   if (wasFocused && activity) liveLayer.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
 }
 
+// [Diubah oleh Gemini - 2026-12-02] Hapus lensa kamera palsu notch; tampilkan indikator tengah yang bisa diatur user (jam/cuaca/CPU-RAM/notifikasi/polos).
 function paintIdlePill(): void {
-  const button = surface.querySelector<HTMLButtonElement>(".idle-button")!;
+  const button = surface.querySelector<HTMLButtonElement>(".idle-button");
+  if (!button) return;
   if (isNotch()) {
     button.removeAttribute("data-idle-pill");
-    if (!button.querySelector(".notch-camera")) button.innerHTML = '<span class="notch-camera" aria-hidden="true"><i></i></span>';
+    const mode = normalizeNotchIdleIndicator(preview?.notchIdleIndicator ?? data.settings.appearance.notchIdleIndicator);
+    const compact = Boolean(Number(host.dataset.notchWings ?? 0));
+    const clockOpts: Intl.DateTimeFormatOptions = data.settings.appearance.showSeconds && !compact
+      ? { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }
+      : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    const timeText = clock(now(), clockOpts, !!mock).replace(/\./g, ":");
+    const weather = data.weather
+      ? { code: data.weather.code, isDay: data.weather.isDay, tempText: temperature(data.weather.tempC, data.settings.weather.units) }
+      : null;
+    const system = data.system
+      ? { cpuPct: data.system.cpuPct, ramPct: data.system.ramPct }
+      : null;
+    const markup = renderNotchIndicator({
+      mode,
+      timeText,
+      weather,
+      system,
+      unreadCount: notifications.unreadCount(notificationAllowed),
+      compact,
+    });
+    if (button.dataset.notchHtml !== markup) {
+      button.dataset.notchHtml = markup;
+      button.innerHTML = markup;
+    }
     return;
   }
-  button.querySelector(".notch-camera")?.remove();
+  if (button.dataset.notchHtml !== undefined) {
+    delete button.dataset.notchHtml;
+    button.querySelector(".notch-indicator")?.remove();
+  }
   const pill = host.dataset.anchor === "top" && host.dataset.idleStyle === "droplet" && host.dataset.palette === "solid";
   const visible = button.hasAttribute("data-idle-pill");
   if (pill !== visible) {
@@ -1534,6 +1567,9 @@ function flushUpdates(): void {
   } else if (view !== "hidden" && (updates.has("media") || updates.has("system"))) {
     // Preserve the idle source and low-battery glow. Unchanged colors do not write to the DOM.
     paintGlow(automaticMedia());
+  }
+  if (view === "idle" && isNotch() && (updates.has("weather") || updates.has("system") || updates.has("settings"))) {
+    paintIdlePill();
   }
   if (updates.has("media") || updates.has("privacy") || updates.has("downloads")) paintLiveStatus();
   restoreFocus?.();
@@ -2335,7 +2371,7 @@ function tick(): void {
     paintGlow(null);
     paintLiveStatus();
   }
-  if (!document.hidden && view === "idle" && host.dataset.idleStyle === "droplet" && host.dataset.palette === "solid") paintIdlePill();
+  if (!document.hidden && view === "idle" && (isNotch() || (host.dataset.idleStyle === "droplet" && host.dataset.palette === "solid"))) paintIdlePill();
 }
 window.setInterval(tick, 1000);
 window.setInterval(pollNoteReminders, 20_000);

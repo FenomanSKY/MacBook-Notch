@@ -1,6 +1,6 @@
 {
   "name": "macbook-notch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test:unit": "node --import ./qa/lib/ts-imports.mjs --test qa/acl.test.mjs qa/file-drop.test.mjs qa/beat-eq.test.mjs qa/v13a.test.mjs qa/focus-sound.test.mjs docs/note-reminders.test.mjs docs/prayer.test.mjs docs/v11.test.mjs docs/v7/quote-pages.test.mjs qa/ui-v7/ui-v7.test.mjs qa/i18n.test.mjs qa/v18-appearance.test.mjs qa/v19-status.test.mjs",
+    "test:unit": "node --import ./qa/lib/ts-imports.mjs --test qa/acl.test.mjs qa/file-drop.test.mjs qa/beat-eq.test.mjs qa/v13a.test.mjs qa/focus-sound.test.mjs docs/note-reminders.test.mjs docs/prayer.test.mjs docs/v11.test.mjs docs/v7/quote-pages.test.mjs qa/ui-v7/ui-v7.test.mjs qa/i18n.test.mjs qa/v18-appearance.test.mjs qa/v19-status.test.mjs qa/notch-indicator.test.mjs",
     "test:ui": "npm run build && node qa/ui-v7/idle-hitbox.mjs && node qa/ui-v7/pull-gesture.mjs && node qa/ui-v7/alert-focus.mjs && node qa/ui-v7/settings-footer.mjs && node qa/ui-v7/notes-long-body.mjs && node qa/ui-v7/region-churn.mjs && node qa/ui-v7/browser-v7.mjs && node qa/v17-contrast.mjs && node qa/ui-v19/verify-v19.mjs",
     "test": "npm run test:unit && npm run test:ui && npm run test:rust"
   },
@@ -22,6 +22,6 @@
     "vite": "7.3.2",
     "playwright-core": "1.62.1"
   },
-  "description": "Apple MacBook-style OLED dynamic notch, Live Wings, hardware HUD, and drag-and-drop tray for Windows 11 (Tauri 2 + Rust + TypeScript).",
+  "description": "Apple MacBook-style OLED dynamic notch with configurable center live indicator (no fake camera dot), Live Wings, hardware HUD, and drag-and-drop tray for Windows 11 (Tauri 2 + Rust + TypeScript).",
   "license": "MIT"
 }

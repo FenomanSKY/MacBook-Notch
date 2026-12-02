@@ -22,7 +22,7 @@ export function defaultSettings(): Settings {
         ?? (globalThis as { __GI_QA_LANGUAGE__?: string }).__GI_QA_LANGUAGE__,
       ),
       palette: "solid", bowlStyle: "liquid-glass", bowlDensity: "clean", acrylic: false, theme: "auto", idleStyle: "glowline",
-      layoutMode: defaultLayoutMode, notchStyle: "apple-notch",
+      layoutMode: defaultLayoutMode, notchStyle: "apple-notch", notchIdleIndicator: "clock",
       glowColor: null, scale: 1, showSeconds: false, surface: "glass", surfaceOpacity: .85,
     },
     behavior: { autostart: false, hideOnFullscreen: true, expandOnHover: true, openMode: "both" },

@@ -142,7 +142,9 @@ export async function auditNotch(openPage, send, contrast) {
       assert.equal(await island.getAttribute("data-layout-mode"), "macbook-notch");
       assert.equal(await island.locator(".notch-backdrop").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(0, 0, 0)");
       await geometry(page);
-      await centered(page, [".idle-button", ".notch-camera"], [".notch-camera", ".notch-camera i"]);
+      assert.equal(await page.locator(".notch-camera").count(), 0, "lensa kamera palsu tidak boleh ada");
+      await centered(page, [".idle-button", ".notch-indicator"]);
+      await contrast(page.locator(".notch-indicator"), page.locator(".notch-backdrop"));
       targets += await auditTargets(page, ".idle-button");
       await capture(page, "idle-" + theme, theme);
 
@@ -248,16 +250,17 @@ export async function auditNotch(openPage, send, contrast) {
       assert.equal(await transform(), paused, "pause retains the angle");
       await page.locator(".notch-media [data-action=play_pause]").click();
       await page.keyboard.press("Escape");
-      await size(page, 280, 32);
-      await centered(page, [".status-live [data-live-kind=music]", ".status-live img"], [".notch-camera", ".notch-camera i"]);
+      await size(page, 316, 32);
+      assert.equal(await page.locator(".notch-camera").count(), 0, "lensa kamera palsu tidak boleh ada saat Live Wings");
+      await centered(page, [".status-live [data-live-kind=music]", ".status-live img"], [".idle-button", ".notch-indicator"]);
       await page.locator(".status-live img").evaluate(img => { window.v19.wingArt = img; });
       await send(page, "privacy", { cameraActive: true, micActive: true, cameraApp: "Call", micApp: "Call" });
       await send(page, "downloads", { active: [{ name: "Fixture.txt", path: "C:\\Fixture\\Fixture.txt", bytes: 4200, rateBps: 1700, finished: false }] });
-      await size(page, 316, 32);
+      await size(page, 356, 32);
       assert.equal(await page.locator(".status-live img").evaluate(img => img === window.v19.wingArt), true,
         "adding a second activity preserves the spinning artwork");
       await geometry(page);
-      targets += await auditTargets(page, ".status-live button, .notch-camera, .notch-wing-right [data-live-kind]");
+      targets += await auditTargets(page, ".status-live button, .notch-indicator, .notch-wing-right [data-live-kind]");
       await capture(page, "wings-" + theme, theme);
 
       await dispatch(page, "notify", { id: "v19-fixture", appName: "Fixture", title: "Incoming message", body: "Cover accent fixture", appIcon: null, time: Date.now() });
@@ -293,13 +296,18 @@ export async function auditNotch(openPage, send, contrast) {
     const island = page.locator(overlay);
     const mode = page.locator("select[name=layoutMode]");
     const material = page.locator("select[name=notchStyle]");
+    const indicator = page.locator("select[name=notchIdleIndicator]");
     assert.equal(await material.isVisible(), false);
+    assert.equal(await indicator.isVisible(), false);
     await mode.selectOption("macbook-notch");
     assert.equal(await island.getAttribute("data-bowl-style"), "apple-notch");
+    assert.equal(await indicator.isVisible(), true);
     assert.equal(await island.getAttribute("data-position"), "top-left");
     assert.equal(await page.locator("select[name=bowlStyle]").isVisible(), false);
     await material.selectOption("titanium");
     assert.equal(await island.getAttribute("data-bowl-style"), "titanium");
+    await indicator.selectOption("system");
+    assert.equal(await island.getAttribute("data-notch-indicator"), "system");
     await page.keyboard.press("Escape");
     await open(page, "idle");
     assert.equal(await island.getAttribute("data-layout-mode"), "bowl");
@@ -308,13 +316,16 @@ export async function auditNotch(openPage, send, contrast) {
     await page.locator('[data-tab=appearance]').click();
     await mode.selectOption("macbook-notch");
     await material.selectOption("liquid-glass");
+    await indicator.selectOption("clock-weather");
     await page.locator(".save-button").click();
     await page.waitForFunction(() => JSON.parse(localStorage.getItem("glass-island:mock-settings")).appearance.layoutMode === "macbook-notch");
     await page.reload();
     await page.locator('[data-tab=appearance]').click();
     assert.equal(await mode.inputValue(), "macbook-notch");
     assert.equal(await material.inputValue(), "liquid-glass");
+    assert.equal(await indicator.inputValue(), "clock-weather");
     assert.equal(await island.getAttribute("data-bowl-style"), "liquid-glass");
+    assert.equal(await island.getAttribute("data-notch-indicator"), "clock-weather");
     await page.waitForFunction(() => {
       const save = document.querySelector(".save-button").getBoundingClientRect();
       return document.elementFromPoint(save.x + save.width / 2, save.bottom - 2)?.closest(".save-button");
