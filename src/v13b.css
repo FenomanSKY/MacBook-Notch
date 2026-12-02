@@ -1,0 +1,60 @@
+.file-drop-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+  height: 100%; padding: 8px 11px 13px;
+}
+#island:not([data-anchor=top]) .file-drop-grid {
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+#island[data-anchor="bottom-left"] .file-drop-grid,
+#island[data-anchor="bottom-right"] .file-drop-grid { padding-block: 13px 8px; }
+.file-drop-cell {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; min-width: 0; padding: 3px; border: 1px dashed var(--line); border-radius: 9px;
+  color: var(--text); background: var(--glass-mid); text-align: center; font-size: 11px;
+}
+#island:not([data-anchor=top]) .file-drop-cell { flex-direction: row; flex-wrap: wrap; column-gap: 7px; }
+.file-drop-cell svg, .file-pick svg { color: var(--signal); flex: none; }
+.file-drop-cell small, .file-note, .file-pick small, .file-jobs small { color: var(--muted); font-size: 10px; }
+.file-drop-cell small:empty, .file-pick small:empty { display: none; }
+.file-drop-cell[aria-disabled=true] > :is(strong, svg), .file-pick[aria-disabled=true] > span { opacity: .65; }
+#island [data-drop-hover] { border-color: var(--signal); background: color-mix(in srgb, var(--signal) 15%, var(--glass-mid)); }
+
+#island[data-anchor=top] .panel:has([data-active-tab=convert], [data-active-tab=compress]) { --base-width: 550px; }
+#island .panel-scroll:is([data-active-tab=convert], [data-active-tab=compress]) { overflow: hidden; }
+.file-tools { display: grid; gap: 6px; min-width: 0; }
+.file-tools h2 { margin: 0 0 2px; font-size: 12px; }
+.file-converters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.file-converters section { display: grid; grid-template-rows: auto repeat(3, minmax(30px, 1fr)); gap: 4px; min-width: 0; }
+.file-converter {
+  display: flex; gap: 6px; align-items: center; min-width: 0; padding: 4px 6px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--glass-mid);
+  color: var(--text); text-align: start; font-size: 11px;
+}
+.file-converter:hover { border-color: var(--signal); }
+.file-converter svg { flex: none; color: #3f9db7; }
+.file-converter[data-converter$=word] svg, .file-converter[data-converter^=word] svg { color: #538bdb; }
+.file-converter[data-converter*=powerpoint] svg { color: #d87b53; }
+.file-converter span > * { display: block; overflow-wrap: anywhere; }
+.file-converter small { font-size: 9px; color: var(--muted); }
+.file-options, .file-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
+.file-options label { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; color: var(--muted); font-size: 10px; }
+.file-options select { color: var(--text); background: var(--glass-mid); border: 1px solid var(--line); border-radius: 5px; font: inherit; min-height: 26px; max-width: 100%; }
+.file-pick { padding: 5px 7px; border: 1px dashed var(--line); border-radius: 8px; }
+.file-pick span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-inline-end: auto; font-size: 11px; }
+.file-note { margin: 0; }
+.file-jobs { overflow: auto; max-height: 106px; min-height: 0; }
+.file-jobs ul { display: grid; gap: 3px; padding: 0; margin: 0; list-style: none; }
+.file-jobs li {
+  display: flex; flex-wrap: wrap; gap: 3px 6px; justify-content: space-between;
+  padding: 4px 6px; border: 1px solid var(--line); border-radius: 7px; font-size: 11px;
+}
+.file-jobs li div:first-child { display: grid; gap: 1px; min-width: 0; }
+.file-jobs li div:last-child { display: flex; gap: 3px; align-items: center; }
+.file-jobs li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-jobs progress { width: 100%; height: 5px; accent-color: var(--signal); }
+.file-tools .minor-button { padding: 2px 6px; font-size: 10px; min-height: 26px; }
+
+/* [Claude 2026-12-01] Hapus riwayat antrean + berkas hasil, dengan konfirmasi di tempat. */
+.file-clear { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 3px; margin-bottom: 3px; }
+.file-clear p { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 10px; }
+.file-clear [data-file-action=clear-confirm] { color: var(--v11-danger, var(--critical)); }

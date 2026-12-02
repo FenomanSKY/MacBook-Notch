@@ -1,0 +1,8 @@
+sherpa-onnx-win-x64 2.0.3 from the official Windows x64 npm distribution
+https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3
+https://www.npmjs.com/package/sherpa-onnx-win-x64/v/2.0.3
+Sherpa-ONNX Apache-2.0 and ONNX Runtime 1.28.2 MIT.
+a4d006fc08fada96b0a36298ce32756109e43b64220c83feb2fe2c930ffa89f1  sherpa-onnx-c-api.dll
+7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25  onnxruntime.dll
+551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d  onnxruntime_providers_shared.dll
+ONNX Runtime source and third-party notices: https://github.com/microsoft/onnxruntime

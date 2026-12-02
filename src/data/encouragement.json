@@ -1,0 +1,152 @@
+[
+  {
+    "id": "e01",
+    "text": "Tarik napas dulu. Kamu yang memegang kendali, bukan dorongan sesaat ini.",
+    "when": "alert"
+  },
+  {
+    "id": "e02",
+    "text": "Berhenti sebentar. Tanyakan pada diri sendiri: apakah ini yang sungguh kamu mau?",
+    "when": "alert"
+  },
+  {
+    "id": "e03",
+    "text": "Dorongan kuat terasa mendesak, tapi selalu mereda bila tidak dituruti.",
+    "when": "alert"
+  },
+  {
+    "id": "e04",
+    "text": "Tutup tab ini sekarang, berdiri, dan minum segelas air. Langkah kecil sudah cukup.",
+    "when": "alert"
+  },
+  {
+    "id": "e05",
+    "text": "Kamu sudah berjalan sejauh ini bukan untuk menyerah pada satu klik saja.",
+    "when": "alert"
+  },
+  {
+    "id": "e06",
+    "text": "Bosan, lelah, atau stres sering menyamar jadi dorongan. Cek apa yang kamu butuhkan.",
+    "when": "alert"
+  },
+  {
+    "id": "e07",
+    "text": "Kesenangan sesaat tidak sebanding dengan rasa hampa sesudahnya. Pilih yang tenang.",
+    "when": "alert"
+  },
+  {
+    "id": "e08",
+    "text": "Alihkan perhatianmu sekarang: cuci muka, buka jendela, atau kerjakan hal ringan.",
+    "when": "alert"
+  },
+  {
+    "id": "e09",
+    "text": "Setiap kali kamu menutup halaman ini, kebiasaan baikmu jadi sedikit lebih kuat.",
+    "when": "alert"
+  },
+  {
+    "id": "e10",
+    "text": "Kamu tidak harus menang selamanya hari ini. Cukup menang di momen ini saja.",
+    "when": "alert"
+  },
+  {
+    "id": "e11",
+    "text": "Sepuluh menit ini milikmu. Pakai untuk menenangkan diri, bukan menghitung mundur.",
+    "when": "pending"
+  },
+  {
+    "id": "e12",
+    "text": "Biarkan waktu berjalan. Banyak dorongan mulai melemah sebelum sepuluh menit habis.",
+    "when": "pending"
+  },
+  {
+    "id": "e13",
+    "text": "Jauhkan tangan dari layar sebentar. Jalan kaki di ruangan atau regangkan bahumu.",
+    "when": "pending"
+  },
+  {
+    "id": "e14",
+    "text": "Jeda sepuluh menit bukan hukuman, melainkan ruang agar akal sehatmu kembali utuh.",
+    "when": "pending"
+  },
+  {
+    "id": "e15",
+    "text": "Sambil menunggu, ingat satu hal baik yang ingin kamu selesaikan hari ini.",
+    "when": "pending"
+  },
+  {
+    "id": "e16",
+    "text": "Kalau dorongan mulai turun, kamu boleh langsung membatalkan dan lanjut beraktivitas.",
+    "when": "pending"
+  },
+  {
+    "id": "e17",
+    "text": "Tarik napas pelan, embuskan perlahan. Biarkan rasa gelisah lewat tanpa dituruti.",
+    "when": "pending"
+  },
+  {
+    "id": "e18",
+    "text": "Menunggu dengan sadar adalah tanda kamu sedang melatih kendali diri, bukan kalah.",
+    "when": "pending"
+  },
+  {
+    "id": "e19",
+    "text": "Terpeleset bukan berarti gagal total. Pelajaran dan hari bersihmu tidak hilang.",
+    "when": "relapse"
+  },
+  {
+    "id": "e20",
+    "text": "Jangan berlama-lama menyalahkan diri. Cuci muka, tenangkan hati, lalu mulai lagi.",
+    "when": "relapse"
+  },
+  {
+    "id": "e21",
+    "text": "Satu kali jatuh jangan diikuti jatuh kedua. Hari bersih yang baru dimulai detik ini.",
+    "when": "relapse"
+  },
+  {
+    "id": "e22",
+    "text": "Catat pemicu tadi dengan tenang agar besok kamu lebih siap menghadapinya.",
+    "when": "relapse"
+  },
+  {
+    "id": "e23",
+    "text": "Yang menentukan arahmu bukan seberapa sering jatuh, tapi kesediaan bangkit lagi.",
+    "when": "relapse"
+  },
+  {
+    "id": "e24",
+    "text": "Kamu tetap layak berjuang dan membaik. Rapikan langkah, fokus jaga hari ini saja.",
+    "when": "relapse"
+  },
+  {
+    "id": "e25",
+    "text": "Selamat atas capaian ini. Tetap rendah hati dan jaga kebiasaan kecil yang membantumu.",
+    "when": "milestone"
+  },
+  {
+    "id": "e26",
+    "text": "Satu tonggak lagi terlewati. Bukti nyata bahwa perubahan mungkin saat kamu tekun.",
+    "when": "milestone"
+  },
+  {
+    "id": "e27",
+    "text": "Syukuri langkah sejauh ini. Terus jaga ritme harian tanpa merasa terlalu aman.",
+    "when": "milestone"
+  },
+  {
+    "id": "e28",
+    "text": "Setiap hari yang terjaga membangun rasa percaya pada janjimu sendiri. Lanjutkan.",
+    "when": "milestone"
+  },
+  {
+    "id": "e29",
+    "text": "Capaian ini lahir dari puluhan keputusan kecil untuk tidak menyerah. Bagus sekali.",
+    "when": "milestone"
+  },
+  {
+    "id": "e30",
+    "text": "Kamu sudah membuktikan kamu mampu bertahan. Jaga fokus tetap pada hari ini.",
+    "when": "milestone"
+  }
+]

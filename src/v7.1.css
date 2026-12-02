@@ -1,0 +1,125 @@
+/* Area di belakang teks menjaga kontras saat desktop terlihat melalui pulau. */
+#island {
+  --reading-base: #0c1018;
+  --reading-fill: color-mix(in srgb, var(--reading-base) 76%, transparent);
+}
+#island[data-theme=light] { --reading-base: #fafbff; }
+#island[data-surface=clear] { --reading-fill: color-mix(in srgb, var(--reading-base) 85%, transparent); }
+#island[data-palette=glass] {
+  --glass-mid: color-mix(in srgb, #151d28 93%, var(--glow));
+  --pane: #d6e7ff0a;
+  --field: #273240;
+  --button: #d6e7ff18;
+  --line: #d6e7ff32;
+  --light-weather: #ffd89b;
+}
+#island[data-palette=glass][data-theme=light] {
+  --glass-mid: color-mix(in srgb, #f8fbff 94%, var(--glow));
+  --pane: #28497207;
+  --field: #f8fbff;
+  --button: #294d7a16;
+  --line: #24406536;
+  --edge-glow: color-mix(in srgb, var(--glow) 76%, #26324a);
+  --light-weather: #7d490d;
+}
+#island[data-palette=glass] :is(.rim-light, .glow-core) { color: var(--edge-glow); }
+#island[data-palette=glass]:is([data-view=detail], [data-view=live]) .glow-rim { display: inline; }
+#island[data-palette=glass]:is([data-view=hover], [data-view=detail], [data-view=live]) .island-surface::before {
+  content: ""; position: absolute; z-index: 4; inset: 0 4% auto; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--edge-glow) 58%, transparent) 50%, transparent);
+}
+
+.panel {
+  --panel-limit: min(400px, 100vh);
+  width: min(calc(100vw - 24px), calc(var(--base-width) + 76px * var(--ui-grow)));
+  max-height: var(--panel-limit);
+}
+.panel:has([data-opening-tip]:not([hidden])) { --settings-tip-space: 32px; }
+.settings-panel {
+  max-height: calc(var(--panel-limit) - 50px - var(--settings-tip-space, 0px));
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.settings-layout { grid-template-rows: auto minmax(0, 1fr); }
+/* [Claude 2026-11-30] align-self: stretch — `.settings-layout { align-items: start }` (v6) membuat area gulir setinggi
+   isinya sehingga meluap di bawah tombol Simpan (bug user). Area harus setinggi barisnya agar overflow-y aktif. */
+.panel .settings-scroll { min-height: 0; overflow-y: auto; align-self: stretch; }
+.panel-header, .panel-scroll, .bowl-clock, .bowl-weather, .bowl-device, .bowl-side > *,
+.bowl-context > *, .bowl-streak, .bowl-launcher, .bowl-note, .guard-nudge-card,
+.bowl[data-vinyl] :is(.media-text, .compact-transport, .music-dismiss), #island .live-card, #island .charge-chip {
+  background-color: var(--reading-fill);
+  border-radius: 7px;
+}
+.panel-header { border-radius: 0 0 7px 7px; padding-inline: 4px; }
+.detail-tabs { mask-image: none; scroll-behavior: auto; }
+.panel-scroll[data-active-tab=notes] { overflow-y: auto; }
+#island input[type=range] { min-height: 24px; }
+
+.bowl {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  height: auto; padding: 5px 0 15px; container-type: inline-size;
+}
+.bowl:has(.bowl-launcher:not(:empty)) { padding-bottom: 35px; }
+.bowl:has(.bowl-nudge:not([hidden])) { padding-bottom: 39px; }
+.bowl-overview {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44% minmax(0, 1fr);
+  align-items: center; gap: 5px; width: 81%;
+}
+.bowl-center { position: static; grid-column: 2; grid-row: 1; width: 100%; }
+.bowl-overview:not(:has(.bowl-weather, .bowl-device)) .sky-arc { width: 124px; max-width: 100%; margin-inline: auto; }
+.bowl-weather, .bowl-device {
+  position: static; grid-row: 1; width: 100%; padding: 4px;
+}
+.bowl-weather { grid-column: 1; }
+.bowl-device { grid-column: 3; }
+.bowl-weather > span:last-child {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.bowl-device > div { padding-block: 1px; }
+.bowl-time-row, .bowl:has(.bowl-note:not([hidden])) .bowl-time-row, .bowl[data-vinyl] .bowl-time-row {
+  position: static; width: 72%; column-gap: 6px; min-width: 0;
+}
+.bowl-context { justify-self: end; flex-direction: column; align-items: end; gap: 2px; padding: 0; }
+.bowl-context > *, .bowl-battery { padding: 2px 4px; }
+.hover-rates { width: auto; }
+.bowl-side { display: flex; align-items: center; gap: 3px; grid-column: 3; }
+.bowl-side .music-open { position: static; translate: none; }
+.bowl-streak { color: var(--guard-accent); padding: 2px 7px; font-size: 11px; white-space: nowrap; }
+.bowl-launcher, .bowl-note, .bowl-nudge { position: static; translate: none; }
+.bowl-launcher { width: 48%; }
+#island[data-view=hover] .bowl > :is(.live-layer, .charge-layer) {
+  position: static; translate: none; width: min(56%, 340px);
+}
+#island[data-view=hover] .bowl > .charge-layer { width: fit-content; }
+.bowl:has(> .live-layer:not([hidden]), > .charge-layer:not([hidden])) { padding-bottom: 48px; }
+.bowl-launcher:empty { display: none; }
+.bowl-launcher .launcher-grid { padding-inline: 2px; }
+.bowl .launcher-tile { min-width: 24px; min-height: 32px; }
+.bowl-note { max-width: 52%; padding-inline: 5px; }
+.bowl-nudge { width: min(62%, 330px); }
+
+.bowl[data-vinyl] .bowl-overview { height: 106px; }
+.bowl[data-vinyl] .compact-track .media-text { padding: 3px; min-height: 24px; }
+.bowl[data-vinyl] .compact-transport { padding: 2px; }
+.bowl[data-vinyl] .compact-transport .control { min-width: 24px; min-height: 24px; }
+
+.menu-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.menu-settings fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 3px 4px; }
+.menu-settings legend { padding-inline: 2px; font-weight: var(--semibold); }
+.menu-settings label { display: flex; align-items: center; gap: 4px; min-height: 25px; cursor: pointer; }
+.menu-settings input { margin: 0; accent-color: var(--signal); }
+.menu-settings p { font-size: 11px; color: var(--muted); margin-block: 4px 0; }
+.menu-tab-row { display: grid; grid-template-columns: minmax(0, 1fr) 24px 24px; gap: 2px; }
+.menu-tab-row .minor-button { min-width: 24px; min-height: 24px; padding: 0; }
+[data-menu-reset] { margin-top: 5px; }
+
+/* [Claude 2026-11-30] Tema terang: teks latar desktop masih tembus 24% di belakang label pada opasitas rendah
+   (uji latar penuh teks). Alas baca terang dinaikkan; cangkang kaca tetap mengikuti slider. */
+#island[data-theme=light] { --reading-fill: color-mix(in srgb, var(--reading-base) 88%, transparent); }
+
+/* [Claude 2026-11-30] Kategori pengaturan satu baris yang bisa digeser (dulu 3 baris, area isi hanya ±200 px). */
+.panel .settings-nav {
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-behavior: smooth;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+}
+.panel .settings-nav::-webkit-scrollbar { display: none; }
+.panel .settings-nav button { flex: 0 0 auto; }

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+qa/runtime/
+qa/ui-v7/shots/
+qa/ui-v18/shots/
+qa/ui-v19/shots/
+.chromium-*/
+*.log
+.env*
+[Ss]ecrets/

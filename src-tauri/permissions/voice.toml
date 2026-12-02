@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "voice-main"
+description = "Voice typing preferences, model management and microphone controls"
+commands.allow = ["voice_status", "voice_toggle", "voice_devices", "voice_meter", "voice_model", "voice_note", "voice_fixture"]
+
+[[permission]]
+identifier = "voice-note"
+description = "Start or stop dictation for the current note editor"
+commands.allow = ["voice_note"]
+
+[[permission]]
+identifier = "voice-pill"
+description = "Read dictation status and copy or dismiss undelivered text"
+commands.allow = ["voice_status", "voice_copy"]

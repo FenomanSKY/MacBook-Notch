@@ -1,0 +1,22 @@
+# [Diubah oleh Gemini - 2026-11-29] Dipindahkan dari src-tauri/v6-permissions/desktop.toml ke permissions/ agar satu folder ACL.
+[[permission]]
+identifier = "desktop-controls"
+description = "Launcher dan kontrol perangkat untuk jendela utama."
+commands.allow = [
+    "apps_list",
+    "app_launch",
+    "audio_master_get",
+    "audio_master_set",
+    "audio_devices",
+    "audio_set_default",
+    "brightness_get",
+    "brightness_set",
+]
+
+[[permission]]
+identifier = "desktop-downloads"
+description = "Buka dan seret berkas unduhan dari jendela utama."
+commands.allow = [
+    "downloads_open",
+    "downloads_start_drag",
+]

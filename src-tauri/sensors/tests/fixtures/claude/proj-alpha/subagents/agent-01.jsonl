@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-11-28T10:20:00.000Z","requestId":"req_sub_002","message":{"id":"msg_sub_002","model":"claude-sonnet-5-5","usage":{"input_tokens":50,"output_tokens":150,"cache_read_input_tokens":500,"cache_creation_input_tokens":0}}}

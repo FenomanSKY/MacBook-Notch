@@ -1,0 +1,14 @@
+:root {
+  color-scheme: dark;
+  font: 13px "Segoe UI", sans-serif;
+  background: #141414;
+  color: #f6f3ed;
+}
+body { margin: 0; display: grid; grid-template-rows: 32px minmax(200px, 1fr); height: 100vh; }
+header { display: grid; grid-template-columns: minmax(0, 1fr) 32px 32px; user-select: none; }
+#video-title { align-content: center; padding-inline: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: grab; }
+button { font: 18px "Segoe UI", sans-serif; background: transparent; border: 0; color: inherit; cursor: pointer; }
+button:is(:hover, :focus-visible) { background: #393732; outline: 2px solid #f6cd75; outline-offset: -2px; }
+#pin[aria-pressed=true] { color: #f6cd75; }
+#player { display: grid; min-width: 200px; background: #000; }
+iframe { width: 100%; height: 100%; border: 0; display: block; }

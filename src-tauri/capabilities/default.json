@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for Glass Island main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "island-commands",
+    "notes-overlay-main",
+    "desktop-controls",
+    "desktop-downloads",
+    "voice-main",
+    "guard-commands"
+  ]
+}

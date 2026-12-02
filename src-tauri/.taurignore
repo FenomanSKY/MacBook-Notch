@@ -1,0 +1,4 @@
+# [Diubah oleh Gemini - 2026-11-29] Abaikan hasil build crate sensors mandiri agar tauri dev tidak rebuild berulang.
+sensors/target/
+target/
+gen/

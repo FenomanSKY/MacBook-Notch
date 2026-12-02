@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "notes-overlay-main"
+description = "Membuka dan menyinkronkan Catatan tempel dari panel utama."
+commands.allow = ["note_overlay_open", "note_overlay_restore", "note_overlay_publish"]
+
+[[permission]]
+identifier = "notes-overlay-window"
+description = "Mengedit catatan terkait dan mengontrol jendela Catatan tempel."
+commands.allow = ["note_overlay_request", "note_overlay_control"]

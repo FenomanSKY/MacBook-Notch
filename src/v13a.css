@@ -1,0 +1,80 @@
+.guard-overview { align-items: stretch; }
+.guard-reflection { align-content: stretch; grid-template-rows: auto 1fr; }
+.guard-overview .guard-quotation header { flex-wrap: wrap; row-gap: 2px; }
+.guard-overview .guard-quote { line-height: 1.2; }
+.guard-overview .guard-streak-summary { align-content: center; }
+.streak-screen-line {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 7px;
+  padding: 4px 7px; min-width: 0; border-radius: 8px;
+  background: var(--pane); border: 1px solid var(--line); color: var(--text);
+}
+.streak-screen-line > svg { color: var(--guard-accent); }
+.streak-screen-line > button { margin-inline-start: auto; }
+.streak-plant {
+  --plant-light: #a2c980; --plant-mid: #639f69; --plant-deep: #3e7651;
+  --plant-bark: #b08359; --plant-soil: #493527; --plant-fruit: #f9ba6e; --plant-flower: #f3d3bf;
+  display: grid; justify-items: center; align-content: center; gap: 3px;
+  border-radius: 8px; border: 1px solid var(--line); padding: 3px 6px 6px;
+  margin: 0; background: var(--pane); text-align: center;
+}
+#island[data-theme=light] .streak-plant {
+  --plant-light: #76a65c; --plant-mid: #4d8353; --plant-deep: #315f42;
+  --plant-bark: #845a3e; --plant-soil: #dec5a9; --plant-fruit: #bd592c; --plant-flower: #aa5266;
+}
+.streak-plant svg { display: block; width: min(100%, 142px); height: 107px; overflow: visible; }
+.streak-plant figcaption { display: grid; gap: 1px; min-width: 0; }
+.streak-plant figcaption span { color: var(--muted); font-size: 11px; }
+#island:not([data-anchor=top]) .guard-overview { gap: 5px; }
+#island:not([data-anchor=top]) .guard-overview .guard-actions { margin-block: 3px; }
+#island:not([data-anchor=top]) .guard-overview .guard-achievements li { min-height: 27px; }
+#island:not([data-anchor=top]) .streak-plant svg { width: min(100%, 120px); height: 82px; }
+[data-stage-changed] svg { animation: streak-stage var(--motion-open) var(--motion-ease) both; }
+@keyframes streak-stage { from { opacity: .55; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
+.streak-falling {
+  transform-origin: 80px 90px; opacity: 0;
+  animation: streak-fall var(--motion-open) var(--motion-ease) var(--fall-delay) both;
+}
+.streak-plant:has(.streak-falling) .streak-seed { animation: streak-seed var(--motion-open) var(--motion-ease) both; }
+@keyframes streak-fall {
+  from { transform: translate(0, -7px) rotate(-14deg); opacity: .85; }
+  to { transform: translate(11px, 28px) rotate(29deg); opacity: 0; }
+}
+@keyframes streak-seed { from { opacity: .3; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .streak-plant :is(.streak-foliage, .streak-falling, .streak-seed) { animation: none; }
+}
+
+.home-shortcuts {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+}
+.home-shortcut {
+  display: flex; align-items: stretch; min-width: 0; position: relative;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--pane);
+}
+.home-shortcut > button {
+  display: flex; flex: 1; align-items: center; justify-content: center; gap: 5px;
+  appearance: none; min-width: 0; min-height: 35px; padding: 4px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text);
+  font-size: 11px; line-height: 1.15; text-align: center;
+}
+.home-shortcut > button:hover { background: var(--soft); }
+.home-shortcut svg { flex: none; color: var(--v11-accent); }
+.home-shortcut > .home-pin { flex: 0 0 23px; padding: 0; border-inline-start: 1px solid var(--line); }
+@media (max-width: 385px) {
+  .home-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.home-shortcut-menu > summary {
+  display: grid; place-items: center; width: 22px; height: 100%; list-style: none;
+  border-inline-start: 1px solid var(--line); border-radius: 0 7px 7px 0; cursor: pointer;
+}
+.home-shortcut-menu > summary:hover { background: var(--soft); }
+.home-shortcut-menu > div {
+  position: absolute; z-index: 2; inset: auto 0 calc(100% + 4px) auto;
+  min-width: 100%; display: grid; padding: 3px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--reading-fill);
+}
+.home-shortcut-menu button {
+  text-align: start; min-height: 28px; border-radius: 4px; padding-inline: 7px; white-space: nowrap;
+}
+.home-shortcut-menu button:hover { background: var(--soft); }

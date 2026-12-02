@@ -1,0 +1,42 @@
+import type { MessageKey } from "../i18n";
+
+// Hari libur nasional dalam lampiran SKB Tiga Menteri (bagian A).
+// 2026: https://www2.kemenkopmk.go.id/sites/default/files/pengumuman/2025-09/SKB%20Libur%20Nasional%20dan%20Cuti%20Bersama%20Tahun%202026.pdf
+// 2027: https://kemenkopmk.go.id/index.php/pemerintah-tetapkan-18-hari-libur-nasional-dan-8-cuti-bersama-tahun-2027
+export const nationalHolidays: Readonly<Record<string, MessageKey>> = {
+  "2026-01-01": "holiday_new_year",
+  "2026-01-16": "holiday_isra_miraj",
+  "2026-02-17": "holiday_chinese_new_year",
+  "2026-03-19": "holiday_nyepi",
+  "2026-03-21": "holiday_eid_al_fitr",
+  "2026-03-22": "holiday_eid_al_fitr",
+  "2026-04-03": "holiday_good_friday",
+  "2026-04-05": "holiday_easter",
+  "2026-05-01": "holiday_labour_day",
+  "2026-05-14": "holiday_ascension",
+  "2026-05-27": "holiday_eid_al_adha",
+  "2026-05-31": "holiday_vesak",
+  "2026-06-01": "holiday_pancasila_day",
+  "2026-06-16": "holiday_islamic_new_year",
+  "2026-08-17": "holiday_independence_day",
+  "2026-08-25": "holiday_mawlid",
+  "2026-12-25": "holiday_christmas",
+  "2027-01-01": "holiday_new_year",
+  "2027-01-05": "holiday_isra_miraj",
+  "2027-02-06": "holiday_chinese_new_year",
+  "2027-03-08": "holiday_nyepi",
+  "2027-03-10": "holiday_eid_al_fitr",
+  "2027-03-11": "holiday_eid_al_fitr",
+  "2027-03-26": "holiday_good_friday",
+  "2027-03-28": "holiday_easter",
+  "2027-05-01": "holiday_labour_day",
+  "2027-05-06": "holiday_ascension",
+  "2027-05-17": "holiday_eid_al_adha",
+  "2027-05-20": "holiday_vesak",
+  "2027-06-01": "holiday_pancasila_day",
+  "2027-06-06": "holiday_islamic_new_year",
+  "2027-08-15": "holiday_mawlid",
+  "2027-08-17": "holiday_independence_day",
+  "2027-12-25": "holiday_christmas",
+  "2027-12-26": "holiday_isra_miraj",
+};

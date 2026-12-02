@@ -1,0 +1,101 @@
+.settings-panel { display: grid; height: 100%; grid-template-rows: minmax(0, 1fr) 40px; }
+.settings-layout { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--space-3); min-height: 0; }
+.settings-nav {
+  display: grid; align-content: start; gap: 0; min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin;
+  padding-right: var(--space-2); border-right: var(--hairline) solid var(--line);
+}
+.settings-nav button {
+  border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted);
+  display: flex; align-items: center; gap: 8px; padding: var(--space-1); min-height: 27px; text-align: left; font-size: 12px; white-space: nowrap;
+}
+.settings-nav button:hover { color: var(--text); background: var(--button); }
+.settings-nav button[aria-current=true] { background: var(--button); color: var(--text); font-weight: var(--semibold); }
+.settings-scroll { min-width: 0; padding-right: var(--space-1); }
+.settings-section { padding: 0 var(--space-1); }
+.setting-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  min-height: 31px; padding: 4px 0; font-size: 12px; line-height: 1.3;
+}
+.setting-row + .setting-row { border-top: 1px solid var(--line); }
+#settings-appearance .setting-row { min-height: 29px; padding-block: 2px; }
+.setting-row strong { font-weight: var(--semibold); }
+.setting-row small { display: block; margin-top: 3px; font-size: var(--text-xs); color: var(--muted); }
+.setting-row input[type=checkbox] {
+  appearance: none; position: relative; margin: 0; flex: none; width: 34px; height: 19px;
+  border: 1px solid var(--line); border-radius: 20px; background: var(--field); cursor: pointer;
+}
+.setting-row input[type=checkbox]::before {
+  content: ""; position: absolute; background: var(--muted); border-radius: 50%;
+  width: 11px; height: 11px; inset: 3px auto auto 3px; transition: transform .16s ease;
+}
+.setting-row input[type=checkbox]:checked { background: var(--highlight); }
+.setting-row input[type=checkbox]:checked::before { background: var(--glass-mid); transform: translateX(15px); }
+.settings-section select, .settings-section input:not([type=checkbox], [type=range]), .settings-section textarea {
+  border: 1px solid var(--line); color: var(--text); border-radius: 6px; background: var(--field);
+  padding: 5px 7px; font-size: 11px; min-height: 26px; min-width: 0;
+}
+.settings-section select { width: min(43%, 150px); }
+.settings-section select option { background: var(--glass-mid); color: var(--text); }
+.settings-section input::placeholder, .settings-section textarea::placeholder { color: var(--subtle); }
+.range-wrap { display: flex; align-items: center; flex: none; gap: 6px; }
+.range-wrap input { width: clamp(55px, 14vw, 116px); accent-color: var(--highlight); }
+.range-wrap output { min-width: 35px; text-align: right; }
+.manual-fields {
+  display: grid; grid-template-columns: .8fr .8fr 1.2fr; gap: 7px; margin: 9px 0 1px;
+  padding: 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 11px;
+}
+.manual-fields:disabled { opacity: .57; }
+.manual-fields label, .stacked-field { display: grid; gap: 4px; color: var(--muted); }
+.manual-fields input { width: 100%; }
+.stacked-field { font-size: 11px; margin-top: 6px; }
+.stacked-field textarea { resize: vertical; }
+.pricing-heading { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 3px; font-size: 11px; }
+.pricing-heading h2 { font-size: inherit; font-weight: var(--semibold); }
+.minor-button { display: flex; gap: 2px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--button); font-size: 11px; }
+.pricing-table { table-layout: fixed; width: 100%; border-spacing: 3px; text-align: left; font-size: var(--text-xs); }
+.pricing-table thead th { color: var(--muted); font-weight: 530; overflow-wrap: anywhere; vertical-align: bottom; }
+.pricing-table th:first-child { width: 34%; }
+.pricing-table th:last-child { width: 21px; }
+.pricing-table input { width: 100%; }
+.pricing-table td .icon-button { width: 21px; height: 23px; }
+.settings-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 1px; }
+.settings-footer p { font-size: 11px; color: var(--muted); }
+.save-button {
+  margin-left: auto; border: 1px solid var(--line); padding: 7px 11px; border-radius: 8px;
+  color: var(--glass-mid); background: var(--highlight); display: flex; align-items: center; gap: 5px;
+  font-size: 12px; font-weight: var(--semibold); white-space: nowrap;
+}
+.save-button:disabled { opacity: .64; }
+
+.glow-options {
+  display: flex; gap: 7px; align-items: center; justify-content: space-between;
+  margin: 0; padding: 2px 0 6px; min-width: 0; border: 0; border-bottom: 1px solid var(--line);
+}
+.glow-presets { display: flex; gap: 6px; }
+.glow-presets button {
+  width: 20px; height: 20px; padding: 0; border: 1px solid #b7cbe275; border-radius: 50%; background: var(--swatch);
+}
+.glow-presets button[aria-pressed=true] { outline: 1px solid var(--text); outline-offset: 2px; }
+.glow-options:disabled { opacity: .58; }
+.glow-hex input { width: 78px; text-transform: uppercase; }
+@media (max-width: 430px) {
+  .settings-layout { grid-template-columns: 88px minmax(0, 1fr); gap: var(--space-2); }
+  .settings-nav button { padding: var(--space-1); gap: var(--space-1); font-size: var(--text-xs); }
+  .settings-nav button svg { width: 13px; }
+  .glow-presets { gap: 4px; }
+  .glow-presets button { width: 14px; height: 14px; }
+  .glow-hex input { width: 67px; }
+}
+
+.numeric-setting { display: flex; align-items: center; gap: var(--space-1); flex: none; color: var(--muted); }
+.numeric-setting input { width: 64px; }
+.notify-permission { display: grid; justify-items: start; gap: var(--space-1); margin-top: var(--space-3); }
+.notify-permission p { color: var(--muted); font-size: var(--text-xs); }
+.minor-button, .primary-button { min-height: var(--control); padding: var(--space-1) var(--space-2); }
+.primary-button {
+  border: var(--hairline) solid var(--highlight); border-radius: var(--radius-control);
+  color: var(--glass-mid); background: var(--highlight); font-size: var(--text-sm); font-weight: var(--semibold);
+}
+.minor-button:enabled:hover { border-color: var(--subtle); }
+.primary-button:enabled:active, .save-button:enabled:active { background: var(--muted) !important; }
+.primary-button:focus-visible, .save-button:focus-visible { outline-color: var(--glass-mid); }

@@ -1,0 +1,84 @@
+@property --glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c5ddfa;
+}
+
+:root {
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 16px;
+  --text-value: 24px;
+  --text-clock: 36px;
+  --regular: 400;
+  --semibold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-small: 4px;
+  --radius-control: 8px;
+  --radius-panel: 16px;
+  --hairline: 1px;
+  --control: 32px;
+  --quick: 120ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-content: 160ms;
+  --motion-close: 220ms;
+  --motion-open: 320ms;
+  --wallpaper-dark: #262b30;
+  --wallpaper-light: #dce2e5;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  font-synthesis: none;
+  color-scheme: dark;
+  color: #f4f5f6;
+  background: transparent;
+}
+
+#island {
+  --glass-mid: #151719;
+  --glass-alpha: 1;
+  --surface-opacity: .85;
+  --text: #f4f5f6;
+  --muted: #c2c6cb;
+  --subtle: #adb5bd;
+  --text-edge: #0c0d0e;
+  --line: #ffffff29;
+  --pane: #ffffff06;
+  --field: #303439;
+  --button: #ffffff15;
+  --highlight: var(--text);
+  --edge-glow: var(--glow);
+  --signal: color-mix(in srgb, var(--glow) 36%, var(--text));
+  --charging: #8fdda9;
+  --warning: #f0bd82;
+  --critical: #ff9a9f;
+  --light-weather: var(--signal);
+  --track: #ffffff30;
+  --pressed: #ffffff12;
+}
+
+#island[data-theme=light] {
+  color-scheme: light;
+  --glass-mid: #f8f9fa;
+  --text: #182025;
+  --muted: #414b54;
+  --subtle: #485560;
+  --text-edge: #fcfdfe;
+  --line: #18202529;
+  --pane: #18202504;
+  --field: #fff;
+  --button: #18202512;
+  --edge-glow: color-mix(in srgb, var(--glow) 46%, var(--text));
+  --signal: color-mix(in srgb, var(--glow) 27%, var(--text));
+  --charging: #1a623c;
+  --warning: #824909;
+  --critical: #9b2333;
+  --track: #18202536;
+  --pressed: #18202512;
+}

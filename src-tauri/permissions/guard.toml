@@ -1,0 +1,17 @@
+# [Astra 2026-11-29]
+[[permission]]
+identifier = "guard-commands"
+description = "Guard dan screen time lokal untuk jendela utama."
+commands.allow = [
+    "guard_state",
+    "guard_set_start",
+    "guard_reset",
+    "guard_resisted",
+    "guard_blocker_status",
+    "guard_blocker_install",
+    "guard_blocker_uninstall",
+    "guard_blocker_set",
+    "guard_pending_cancel",
+    "guard_close_tab",
+    "screentime_get",
+]

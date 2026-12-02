@@ -1,0 +1,153 @@
+[
+  {
+    "id": "lofi",
+    "group": "musik",
+    "label": "Lofi santai",
+    "file": "lofi.ogg",
+    "durationSec": 168.76,
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://opengameart.org/content/lofi-compilation",
+    "author": "Snabisch",
+    "lufs": -22.0
+  },
+  {
+    "id": "synthwave",
+    "group": "musik",
+    "label": "Synthwave tenang",
+    "file": "synthwave.ogg",
+    "durationSec": 240.01,
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://opengameart.org/content/calm-relax-1-synthwave-421k",
+    "author": "Snabisch",
+    "lufs": -22.0
+  },
+  {
+    "id": "lobby",
+    "group": "musik",
+    "label": "Lounge jazz",
+    "file": "lobby.ogg",
+    "durationSec": 193.21,
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lobby%20Time.mp3",
+    "author": "Kevin MacLeod (incompetech.com)",
+    "lufs": -22.0
+  },
+  {
+    "id": "bossa",
+    "group": "musik",
+    "label": "Bossa nova",
+    "file": "bossa.ogg",
+    "durationSec": 240.01,
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bossa%20Antigua.mp3",
+    "author": "Kevin MacLeod (incompetech.com)",
+    "lufs": -21.9
+  },
+  {
+    "id": "brunch",
+    "group": "musik",
+    "label": "Jazz kafe",
+    "file": "brunch.ogg",
+    "durationSec": 240.01,
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jazz%20Brunch.mp3",
+    "author": "Kevin MacLeod (incompetech.com)",
+    "lufs": -22.0
+  },
+  {
+    "id": "dreamy",
+    "group": "musik",
+    "label": "Piano mimpi",
+    "file": "dreamy.ogg",
+    "durationSec": 126.62,
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dreamy%20Flashback.mp3",
+    "author": "Kevin MacLeod (incompetech.com)",
+    "lufs": -22.0
+  },
+  {
+    "id": "floating",
+    "group": "musik",
+    "label": "Ambient melayang",
+    "file": "floating.ogg",
+    "durationSec": 184.07,
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Floating%20Cities.mp3",
+    "author": "Kevin MacLeod (incompetech.com)",
+    "lufs": -22.0
+  },
+  {
+    "id": "meditasi",
+    "group": "musik",
+    "label": "Piano meditasi",
+    "file": "meditasi.ogg",
+    "durationSec": 212.81,
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Meditation%20Impromptu%2001.mp3",
+    "author": "Kevin MacLeod (incompetech.com)",
+    "lufs": -22.0
+  },
+  {
+    "id": "hujan",
+    "label": "Hujan",
+    "file": "hujan.ogg",
+    "durationSec": 90.0,
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Light_Rain_Distant_Thunder_July_5th_2016.wav",
+    "author": "kvgarlic (Freesound 349454)",
+    "lufs": -24.0
+  },
+  {
+    "id": "hutan",
+    "label": "Hutan",
+    "file": "hutan.ogg",
+    "durationSec": 90.0,
+    "license": "Public Domain",
+    "licenseUrl": "https://commons.wikimedia.org/wiki/Commons:Licensing#Material_in_the_public_domain",
+    "source": "https://commons.wikimedia.org/wiki/File:Dawnchorus-uk.ogg",
+    "author": "Silas S. Brown",
+    "lufs": -23.9
+  },
+  {
+    "id": "kafe",
+    "label": "Kafe",
+    "file": "kafe.ogg",
+    "durationSec": 90.0,
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Cafe_ambiance.ogg",
+    "author": "Marble Toast",
+    "lufs": -24.0
+  },
+  {
+    "id": "ombak",
+    "label": "Ombak",
+    "file": "ombak.ogg",
+    "durationSec": 90.0,
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Ocean_Waves_on_a_Tropical_Beach.ogg",
+    "author": "Jarrod Stanley",
+    "lufs": -24.0
+  },
+  {
+    "id": "sungai",
+    "label": "Sungai",
+    "file": "sungai.ogg",
+    "durationSec": 90.0,
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:James_River_Rapids_1.ogg",
+    "author": "Jarrod Stanley",
+    "lufs": -24.0
+  }
+]

@@ -1,0 +1,51 @@
+# [Diubah oleh Gemini - 2026-11-29]
+[[permission]]
+identifier = "island-commands"
+description = "Command Glass Island untuk UI lokal jendela main."
+commands.allow = [
+    "get_snapshot",
+    "media_control",
+    "media_seek",
+    "set_app_volume",
+    "island_shape",
+    "get_settings",
+    "set_language",
+    "set_settings",
+    "open_external",
+    "quit_app",
+    "notify_access",
+    "file_pick",
+    "file_webp_input",
+    "file_run",
+    "file_cancel",
+    "file_open",
+    "file_discard",
+    "shelf_list",
+    "shelf_add",
+    "shelf_remove",
+    "shelf_clear",
+    "shelf_start_drag",
+    "shelf_reveal",
+    "notes_load",
+    "notes_save",
+    "notes_image_put",
+    "notes_image_get",
+    "notes_image_delete",
+    "clipboard_read",
+    # v10 (2026-11-30): seret posisi, riwayat clipboard, lirik, mixer per aplikasi
+    "position_drag",
+    "beat_visual",
+    "clipboard_history_list",
+    "clipboard_history_action",
+    "lyrics_get",
+    "mixer_list",
+    "mixer_set",
+    "yt_mini_open",
+    "yt_mini_close",
+    "yt_video_title",
+]
+
+[[permission]]
+identifier = "read-language"
+description = "Read the active display language"
+commands.allow = ["get_language"]

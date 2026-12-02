@@ -1,0 +1,11 @@
+[
+  {"position": "top-left", "origin": [10,0], "size": [224,44]},
+  {"position": "top-center", "origin": [268,0], "size": [224,44]},
+  {"position": "top-right", "origin": [526,0], "size": [224,44]},
+  {"position": "left-center", "origin": [0,118], "size": [44,224]},
+  {"position": "right-center", "origin": [716,118], "size": [44,224]},
+  {"position": "corner-top-left", "origin": [0,0], "size": [120,120]},
+  {"position": "corner-top-right", "origin": [640,0], "size": [120,120]},
+  {"position": "corner-bottom-left", "origin": [0,340], "size": [120,120]},
+  {"position": "corner-bottom-right", "origin": [640,340], "size": [120,120]}
+]

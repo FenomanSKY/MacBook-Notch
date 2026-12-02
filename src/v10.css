@@ -1,0 +1,107 @@
+/* Panel alat v10 memakai palet dan jarak yang sama dengan panel lain. */
+.clipboard-panel { display: grid; gap: 8px; min-width: 0; }
+.clipboard-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.clipboard-toolbar input, .clipboard-toolbar button {
+  min-width: 0;
+  min-height: 32px;
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  padding: 4px 8px;
+}
+.clipboard-toolbar button:disabled { opacity: .45; }
+.clipboard-list { display: grid; gap: 5px; min-width: 0; }
+.clipboard-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 5px;
+  border-bottom: 1px solid var(--line);
+}
+.clipboard-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+.clipboard-copy:is(:hover, :focus-visible) { background: var(--soft); }
+.clipboard-copy > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clipboard-copy img { width: 28px; height: 28px; object-fit: contain; border-radius: 4px; }
+.clipboard-row button[aria-pressed=true] { color: var(--signal); }
+.mixer-app > svg { flex: 0 0 auto; color: var(--muted); }
+
+[data-active-tab=focus] .focus-panel { gap: 6px; }
+
+.lyrics-panel { grid-column: 1 / -1; display: grid; min-width: 0; align-content: center; text-align: center; border-top: 1px solid var(--line); padding-block-start: 6px; }
+.lyrics-panel[hidden], .lyrics-compact[hidden] { display: none; }
+.lyrics-panel > span {
+  min-height: 1.35em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: .9em;
+}
+.lyrics-panel > [data-lyric=active] { color: inherit; font-weight: var(--semibold); font-size: 1em; }
+.lyrics-compact { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
+.lyrics-panel > [data-lyric=active], .lyrics-compact > span { animation: lyric-enter 160ms ease-out both; }
+.lyrics-compact > span { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+@keyframes lyric-enter { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+#island .position-handle {
+  position: absolute;
+  z-index: 5;
+  top: 1px;
+  left: 27%;
+  width: 28px;
+  height: 24px;
+  color: var(--muted);
+  touch-action: none;
+  cursor: grab;
+}
+#island .position-handle:is(:hover, :focus-visible) { color: var(--text); background: var(--soft); }
+#island[data-anchor=left] .position-handle { top: 84%; left: 1px; transform: translateY(-50%); }
+#island[data-anchor=right] .position-handle { top: 84%; left: auto; right: 1px; transform: translateY(-50%); }
+#island[data-anchor=top-left] .position-handle { top: 6px; left: 4px; }
+#island[data-anchor=top-right] .position-handle { top: 6px; left: auto; right: 4px; }
+#island[data-anchor=bottom-left] .position-handle { top: auto; bottom: 6px; left: 4px; }
+#island[data-anchor=bottom-right] .position-handle { top: auto; bottom: 6px; left: auto; right: 4px; }
+#island[data-position-dragging] { opacity: .35; }
+.position-snap {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  color: #f8fafc;
+}
+.position-snap button {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: var(--snap-x);
+  top: var(--snap-y);
+  width: min(34px, 9vw);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid #d5e3eb;
+  border-radius: 50%;
+  background: #263f54;
+  box-shadow: 0 2px 8px #07101888;
+  pointer-events: auto;
+}
+.position-snap button span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; transition: transform 140ms, opacity 140ms; opacity: .65; }
+.position-snap button:is([data-snapped], :focus-visible, :hover) span { transform: scale(1.7); opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-panel > span, .lyrics-compact > span { animation: none; }
+  .position-snap button span { transition: none; }
+}

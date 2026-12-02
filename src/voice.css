@@ -1,0 +1,57 @@
+.voice-shortcut, .voice-setting { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.voice-shortcut {
+  grid-column: 1 / -1;
+  width: 100%; padding: 6px 9px; color: var(--text); background: var(--pane);
+  border: 1px solid var(--line); border-radius: 9px; text-align: start;
+  transition: background-color var(--quick, 120ms) var(--motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.voice-shortcut:hover { background: var(--control-hover, var(--field)); }
+.voice-shortcut > span, .voice-setting > span { flex: 1; min-width: 0; }
+.voice-shortcut strong, .voice-shortcut small, .voice-setting small { display: block; }
+.voice-shortcut small, .voice-setting small, .voice-privacy { color: var(--muted); }
+.voice-shortcut kbd, .voice-setting kbd { font: inherit; font-size: 10px; }
+.voice-shortcut[aria-checked=true] svg, .note-voice[aria-pressed=true] svg { color: var(--signal); }
+.voice-shortcut[aria-checked=true] { border-color: var(--muted); }
+.voice-settings .voice-setting { justify-content: space-between; padding: 6px 1px; }
+.voice-settings input[type=number] { max-width: 76px; }
+.voice-hotkey-control { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.voice-hotkey-control input { width: 15ch; min-width: 0; }
+.voice-hotkey-control button { flex-shrink: 0; }
+.voice-hotkey-control button[aria-pressed=true] { border-color: var(--signal); }
+.voice-settings select { max-width: min(52%, 240px); }
+.voice-settings progress { width: 100%; }
+.voice-settings meter { width: min(50%, 160px); }
+.voice-privacy, .voice-issue { margin: 4px 0; font-size: 11px; }
+.note-voice-preview { color: var(--muted, #aab2c2); margin: 3px 0; overflow-wrap: anywhere; font-size: 11px; }
+#overlay .note-voice-preview { color: color-mix(in srgb, var(--sticky-ink) 78%, var(--sticky-panel)); }
+#overlay[data-collapsed] .note-voice { display: none; }
+.voice-window { margin: 0; font: 13px/1.35 system-ui, sans-serif; background: transparent; }
+#voice-pill {
+  --voice-bg: #191b20; --voice-ink: #f3f4f6; --voice-muted: #b9c0cc; --voice-border: #565e6d;
+  --voice-live: #ffa5a9; box-sizing: border-box; width: 100vw; height: 100vh;
+  overflow: hidden; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--voice-border);
+  background: var(--voice-bg); color: var(--voice-ink);
+  animation: voice-arrive 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#voice-pill[data-theme=light] {
+  --voice-bg: #f4f5f7; --voice-ink: #181b21; --voice-muted: #4a5363; --voice-border: #767f91; --voice-live: #972534;
+}
+@media (prefers-color-scheme: light) {
+  #voice-pill[data-theme=auto] {
+    --voice-bg: #f4f5f7; --voice-ink: #181b21; --voice-muted: #4a5363; --voice-border: #767f91; --voice-live: #972534;
+  }
+}
+#voice-pill header, #voice-pill footer { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#voice-pill header strong { flex: 1; }
+#voice-pill header span { color: var(--voice-muted); font-size: 11px; font-weight: 600; }
+#voice-pill[data-listening] header svg { color: var(--voice-live); }
+#voice-pill meter { width: 54px; height: 8px; }
+#voice-pill [data-voice-transcript] { color: var(--voice-muted); margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 56px; overflow: auto; }
+#voice-pill [data-voice-committed] { color: var(--voice-ink); }
+#voice-pill[data-listening] [data-voice-transcript] { max-height: 36px; }
+#voice-pill footer p { flex: 1; color: var(--voice-muted); margin: 0; font-size: 11px; }
+#voice-pill button { color: var(--voice-ink); font: inherit; background: transparent; padding: 3px 6px; border: 1px solid var(--voice-border); border-radius: 6px; cursor: pointer; }
+#voice-pill button:focus-visible { outline: 2px solid var(--voice-ink); outline-offset: 1px; }
+#voice-pill [hidden], .note-voice-preview[hidden], .voice-settings [hidden] { display: none; }
+@keyframes voice-arrive { from { opacity: .25; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { #voice-pill { animation: none; } .voice-shortcut { transition: none; } }

@@ -1,0 +1,839 @@
+/* [Diubah oleh Gemini - 2026-12-01] Drop Panels V18: 3 material mangkok pilihan (Notch Liquid Glass bawaan, Apple Notch, Notch Titanium),
+   garis bloom reaktif + equalizer musik, mangkok Bersih/Padat nol-tumpuk, navigasi 5 pilar + sub-pil, dan kisi Streak 3x5. */
+
+/* === 1. Token Unslop V18 (nol ungu AI-slop, aksen gading bersih, kontras >= 4,5:1) === */
+#island {
+  --v11-accent: #f4f2ee;
+  --v11-accent-ink: #141517;
+  --v11-active: #f4f2ee;
+  --v11-active-ink: #141517;
+  --v11-focus: #e5b567;
+  --v11-danger: #f28b82;
+  --v11-task: #93c5fd;
+  --v11-note: #e2c896;
+  --v11-prayer: #86c8a0;
+  --guard-accent: #e5b567;
+  --guard-glow: #ff453a;
+  --rim-stroke: rgba(255, 255, 255, .24);
+  --mono-ui: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+}
+
+#island[data-theme=light] {
+  --v11-accent: #181a1f;
+  --v11-accent-ink: #ffffff;
+  --v11-active: #181a1f;
+  --v11-active-ink: #ffffff;
+  --v11-focus: #8c4a0d;
+  --v11-danger: #a62626;
+  --v11-task: #1e4e8c;
+  --v11-note: #7a581c;
+  --v11-prayer: #1f6845;
+  --guard-accent: #7a5116;
+  --rim-stroke: rgba(20, 22, 26, .22);
+}
+
+/* === 2. Tiga Material Mangkuk Pilihan (bowlStyle) === */
+
+/* 2a. Notch Liquid Glass (bawaan): kaca asap gelap buram + bevel tipis 1px */
+#island[data-bowl-style=liquid-glass] {
+  --glass-mid: #0c0d12;
+  --glass-fill-opacity: calc(var(--surface-opacity, .85) * .94);
+  --reading-base: #0c0d12;
+  --reading-fill: rgba(14, 16, 22, .88);
+  --pane: #171920;
+  --field: #20232c;
+  --button: #272b35;
+  --soft: #232730;
+  --pressed: #313643;
+  --line: rgba(255, 255, 255, .16);
+  --track: rgba(255, 255, 255, .26);
+  --text: #f4f2ee;
+  --muted: #c8c6c0;
+  --subtle: #b4b2ab;
+  --tab-surface: #171920;
+  --tab-hover: #282c36;
+  --tab-press: #343946;
+  --tab-focus: #f4f2ee;
+  --rim-stroke: rgba(255, 255, 255, .28);
+}
+
+#island[data-bowl-style=liquid-glass][data-theme=light] {
+  --glass-mid: #f5f6f8;
+  --glass-fill-opacity: calc(var(--surface-opacity, .85) * .96);
+  --reading-base: #f8f9fb;
+  --reading-fill: rgba(248, 249, 251, .94);
+  --pane: #eceef2;
+  --field: #ffffff;
+  --button: #e2e5eb;
+  --soft: #e9ecf1;
+  --pressed: #d8dce4;
+  --line: rgba(20, 22, 26, .16);
+  --track: rgba(20, 22, 26, .26);
+  --text: #16181c;
+  --muted: #494d54;
+  --subtle: #555960;
+  --tab-surface: #eceef2;
+  --tab-hover: #dfe2e8;
+  --tab-press: #d2d6de;
+  --tab-focus: #16181c;
+  --rim-stroke: rgba(20, 22, 26, .24);
+}
+
+#island[data-bowl-style=liquid-glass]:is([data-view=hover], [data-view=detail], [data-view=live], [data-view=charge], [data-view=drop]) .island-surface {
+  backdrop-filter: blur(28px) saturate(180%);
+}
+
+/* 2b. Apple Notch: hitam pekat OLED #000000 + rim dalam 1px */
+#island[data-bowl-style=apple-notch] {
+  --glass-mid: #000000;
+  --glass-fill-opacity: 1;
+  --reading-base: #060608;
+  --reading-fill: #060608;
+  --pane: #141517;
+  --field: #1c1d20;
+  --button: #24262a;
+  --soft: #1f2024;
+  --pressed: #2f3136;
+  --line: rgba(255, 255, 255, .15);
+  --track: rgba(255, 255, 255, .26);
+  --text: #f4f2ee;
+  --muted: #c6c4be;
+  --subtle: #b0aea8;
+  --tab-surface: #141517;
+  --tab-hover: #25272b;
+  --tab-press: #31343a;
+  --tab-focus: #f4f2ee;
+  --rim-stroke: rgba(255, 255, 255, .18);
+}
+
+#island[data-bowl-style=apple-notch][data-theme=light] {
+  --glass-mid: #ffffff;
+  --glass-fill-opacity: 1;
+  --reading-base: #ffffff;
+  --reading-fill: #ffffff;
+  --pane: #f1f0ee;
+  --field: #f7f6f4;
+  --button: #e7e5e1;
+  --soft: #eeece8;
+  --pressed: #dcd9d2;
+  --line: rgba(18, 18, 20, .16);
+  --track: rgba(18, 18, 20, .28);
+  --text: #141517;
+  --muted: #4a4b4f;
+  --subtle: #57585d;
+  --tab-surface: #f1f0ee;
+  --tab-hover: #e2e0dc;
+  --tab-press: #d4d1cb;
+  --tab-focus: #141517;
+  --rim-stroke: rgba(18, 18, 20, .22);
+}
+
+#island[data-bowl-style=apple-notch] .island-surface {
+  backdrop-filter: none;
+}
+
+/* 2c. Notch Titanium: titanium gelap anodisasi + skala radial + angka tabular monospasi */
+#island[data-bowl-style=titanium] {
+  --glass-mid: #1a1b1c;
+  --glass-fill-opacity: .97;
+  --reading-base: #18191a;
+  --reading-fill: #1b1c1d;
+  --pane: #242527;
+  --field: #2c2d30;
+  --button: #343538;
+  --soft: #2e2f32;
+  --pressed: #3e3f43;
+  --line: rgba(212, 210, 202, .20);
+  --track: rgba(212, 210, 202, .30);
+  --text: #f3f1eb;
+  --muted: #cbcac3;
+  --subtle: #b6b4ac;
+  --tab-surface: #242527;
+  --tab-hover: #333438;
+  --tab-press: #404146;
+  --tab-focus: #f3f1eb;
+  --rim-stroke: #686962;
+}
+
+#island[data-bowl-style=titanium][data-theme=light] {
+  --glass-mid: #ecebe7;
+  --glass-fill-opacity: .98;
+  --reading-base: #ecebe7;
+  --reading-fill: #ecebe7;
+  --pane: #e2e0da;
+  --field: #f6f5f2;
+  --button: #d6d4cd;
+  --soft: #e0ded8;
+  --pressed: #cac7bf;
+  --line: rgba(42, 42, 38, .20);
+  --track: rgba(42, 42, 38, .30);
+  --text: #1a1b19;
+  --muted: #4b4b46;
+  --subtle: #565650;
+  --tab-surface: #e2e0da;
+  --tab-hover: #d3d1ca;
+  --tab-press: #c5c3bb;
+  --tab-focus: #1a1b19;
+  --rim-stroke: #797870;
+}
+
+#island[data-bowl-style=titanium] :is(.bowl-clock time, .bowl-device, .metric > strong, .focus-ring output, .token-totals strong, .guard-streak-count > strong) {
+  font-family: var(--mono-ui);
+}
+
+/* Pertahankan filter grayscale saat user memilih palet Monokrom */
+#island[data-palette=mono] :is(.launcher-icon img, .guard-time-lists img) {
+  filter: grayscale(1);
+}
+
+#island .rim-light {
+  color: var(--rim-stroke);
+}
+
+/* Skala radial Titanium & garis progres lengkung bawah mangkok (di atas .island-surface agar bebas blur Liquid Glass) */
+#island .bowl-arc-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 4;
+}
+
+#island .bowl-ticks,
+#island .bowl-progress {
+  display: none;
+  pointer-events: none;
+}
+
+#island[data-view=hover][data-anchor=top][data-bowl-style=titanium]:not([data-bending]) .bowl-ticks {
+  display: inline;
+  stroke: #cfcdc3;
+  stroke-dasharray: 1 6;
+  stroke-width: 4.5;
+  opacity: .72;
+}
+
+#island[data-view=hover][data-anchor=top][data-bowl-style=titanium][data-theme=light]:not([data-bending]) .bowl-ticks {
+  stroke: #56554e;
+  opacity: .62;
+}
+
+#island[data-view=hover][data-anchor=top][data-bowl-progress]:not([data-bending]) .bowl-progress {
+  display: inline;
+  stroke: var(--edge-glow);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-dasharray: calc(var(--bowl-progress, 0) * 100) 100;
+  opacity: .92;
+}
+
+/* === 3. Garis Bloom Reaktif di Idle (tanpa spektrum vertikal — garis memanjang otomatis mengikuti beat) === */
+#island[data-glow-state=violation] .idle-glow,
+#island[data-glow-state=notif] .idle-glow,
+#island[data-glow-state=reminder] .idle-glow,
+#island[data-glow-state=music] .idle-glow,
+#island[data-glow-state=focus] .idle-glow,
+#island[data-glow-state=task] .idle-glow {
+  background: radial-gradient(ellipse 52% 7px at 50% 1.5px,
+    color-mix(in srgb, var(--edge-glow) 34%, transparent),
+    color-mix(in srgb, var(--edge-glow) 11%, transparent) 52%, transparent);
+}
+
+/* === 4. Mangkuk Hover V18: Mode Bersih (default) & Padat — Nol Tumpuk === */
+#island[data-anchor=top] .bowl {
+  gap: 6px;
+  padding: 10px 0 16px;
+}
+
+#island[data-anchor=top] .bowl-overview {
+  width: 74%;
+  min-height: 52px;
+  gap: 6px;
+}
+
+#island[data-anchor=top] .bowl-weather,
+#island[data-anchor=top] .bowl-device,
+#island[data-anchor=top] .bowl-clock-stack,
+#island[data-anchor=top] .bowl-clock,
+#island[data-anchor=top] .bowl-date,
+#island[data-anchor=top] .bowl-context > *,
+#island[data-anchor=top] .bowl-side > * {
+  background-color: transparent;
+}
+
+#island[data-anchor=top] .bowl-time-row {
+  width: 68%;
+  column-gap: 8px;
+}
+
+#island[data-anchor=top] .bowl-clock-stack {
+  padding: 0 4px;
+}
+
+#island[data-anchor=top] .bowl-clock-stack .bowl-clock time {
+  font-size: 26px;
+  line-height: 1.04;
+  letter-spacing: -.03em;
+}
+
+#island[data-anchor=top] .bowl-battery {
+  border-left: 0;
+  padding-left: 0;
+}
+
+/* Pegangan geser di telinga kiri atas (target klik >= 24x24 px, nol tumpuk dengan cuaca maupun judul musik) [Diubah oleh Gemini - 2026-12-01] */
+#island[data-anchor=top] .bowl .position-handle {
+  top: 5px;
+  left: 5.5%;
+  width: 24px;
+  height: 24px;
+  z-index: 7;
+}
+
+/* Mode Bersih (clean): fokus 2 zona tenang (cuaca/musik + jam/status), nol padat */
+#island[data-anchor=top][data-bowl-density=clean] .bowl :is(.bowl-streak, .bowl-launcher, .bowl-agenda) {
+  display: none;
+}
+
+/* Mode Padat (dense): urutan mengerucut mengikuti lengkung mangkok (lebar di tengah, ringkas di ujung bawah) — nol terpotong [Diubah oleh Gemini - 2026-12-01] */
+#island[data-anchor=top][data-bowl-density=dense] .bowl {
+  gap: 5px;
+  padding: 10px 0 22px;
+}
+
+#island[data-anchor=top][data-bowl-density=dense] .bowl:has(.bowl-launcher:not(:empty)) {
+  padding-bottom: 24px;
+}
+
+#island[data-anchor=top][data-bowl-density=dense] .bowl-overview { order: 1; }
+#island[data-anchor=top][data-bowl-density=dense] .bowl-time-row { order: 2; }
+
+#island[data-anchor=top][data-bowl-density=dense] .bowl-launcher {
+  order: 3;
+  width: 50%;
+  padding: 2px 5px;
+  background-color: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#island[data-anchor=top][data-bowl-density=dense] .bowl-agenda {
+  order: 4;
+  max-width: 46%;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  background-color: var(--pane);
+}
+
+#island[data-anchor=top][data-bowl-density=dense] .bowl-streak {
+  order: 5;
+  font-size: 10.5px;
+}
+
+/* Mode Musik di mangkok: piringan vinyl utuh konsentris dengan sampul album & lubang spindle + ilusi kilau berputar [Diubah oleh Gemini - 2026-12-01] */
+#island[data-anchor=top] .bowl[data-vinyl] .bowl-overview {
+  --vinyl-size: 86px;
+  --cover-size: 40px;
+  --vinyl-cy: 45px;
+  position: relative;
+  width: 84%;
+  height: 92px;
+  overflow: visible;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .vinyl-stage {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .vinyl-disc {
+  position: absolute;
+  width: var(--vinyl-size);
+  height: var(--vinyl-size);
+  left: calc(50% - var(--vinyl-size) / 2);
+  top: calc(var(--vinyl-cy) - var(--vinyl-size) / 2);
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .22);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, .48),
+    inset 0 0 0 1px rgba(255, 255, 255, .08);
+  background:
+    radial-gradient(circle at center, transparent 0 46%, rgba(255, 255, 255, .14) 47% 49%, transparent 50%),
+    repeating-radial-gradient(circle closest-side, transparent 0 2.5px, rgba(255, 255, 255, .09) 3px 3.5px, rgba(0, 0, 0, .55) 4px 4.5px),
+    conic-gradient(
+      from 18deg,
+      #090a0d 0deg,
+      #2f333c 28deg,
+      rgba(255, 255, 255, .28) 44deg,
+      color-mix(in srgb, var(--edge-glow) 28%, #262932) 56deg,
+      #101217 82deg,
+      #07080a 148deg,
+      #252931 196deg,
+      rgba(255, 255, 255, .24) 216deg,
+      #171920 242deg,
+      #08090c 308deg,
+      #090a0d 360deg
+    );
+  will-change: transform;
+  animation: v18-vinyl-spin 5.6s linear infinite;
+  animation-play-state: paused;
+}
+
+/* Kilau anistropik + bayangan halus di tepi piringan agar putaran langsung terasa jelas */
+#island[data-anchor=top] .bowl[data-vinyl] .vinyl-disc::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 26deg,
+    rgba(255, 255, 255, .16) 40deg,
+    transparent 58deg 202deg,
+    rgba(255, 255, 255, .11) 216deg,
+    transparent 234deg 360deg
+  );
+  pointer-events: none;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .compact-track .cover {
+  position: absolute;
+  z-index: 2;
+  width: var(--cover-size);
+  height: var(--cover-size);
+  left: calc(50% - var(--cover-size) / 2);
+  top: calc(var(--vinyl-cy) - var(--cover-size) / 2);
+  border-radius: 50%;
+  border: 2px solid #0b0c10;
+  outline: 1px solid rgba(255, 255, 255, .32);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .55);
+  overflow: hidden;
+  will-change: transform;
+  animation: v18-vinyl-spin 5.6s linear infinite;
+  animation-play-state: paused;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .compact-track .cover::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 4px);
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2a2d35, #090a0d 72%);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .48), inset 0 1px 2px rgba(0, 0, 0, .85);
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .media-compact[data-playing=true] :is(.vinyl-disc, .compact-track .cover) {
+  animation-play-state: running;
+}
+
+@keyframes v18-vinyl-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #island[data-anchor=top] .bowl[data-vinyl] :is(.vinyl-disc, .compact-track .cover) {
+    animation: none !important;
+    will-change: auto;
+  }
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .bowl-time-row {
+  width: 62%;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .compact-track .media-text {
+  top: 10px;
+  left: 8.5%;
+  width: calc(41.5% - 48px);
+  padding: 2px 4px;
+  background-color: transparent;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .compact-transport {
+  top: 16px;
+  right: 2%;
+  width: calc(48% - 54px);
+  gap: 5px;
+  padding: 0;
+  background-color: transparent;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .compact-transport .play-control {
+  background: var(--v11-active);
+  color: var(--v11-active-ink);
+  border-color: transparent;
+}
+
+#island[data-anchor=top] .bowl[data-vinyl] .music-dismiss {
+  top: 0;
+  right: -2%;
+  z-index: 6;
+  background-color: transparent;
+}
+
+/* === 5. Panel Detail V18: Header 5 Pilar + Sub-Pil + Cari Cepat (Ctrl+K) === */
+#island .panel {
+  padding: 4px 12px 9px;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+#island[data-anchor=top] .panel {
+  --base-width: 516px;
+  --panel-limit: min(414px, 100vh - 2px);
+}
+
+#island[data-anchor=top] .panel:has([data-active-tab=calendar]) {
+  --base-width: 560px;
+}
+
+#island[data-anchor=top] .panel:has([data-active-tab=streak]) {
+  --base-width: 588px;
+}
+
+#island[data-anchor=top] .panel:has([data-active-tab=settings]) {
+  --base-width: 548px;
+}
+
+#island .panel-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 2px 0 4px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+#island .pillar-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+#island .pillar-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#island .pillar-nav > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 25px;
+  min-width: 28px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+#island .pillar-nav > button:hover:not([aria-pressed=true]) {
+  color: var(--text);
+  background: var(--tab-hover);
+}
+
+#island .pillar-nav > button[aria-pressed=true] {
+  background: var(--v11-active);
+  color: var(--v11-active-ink);
+  font-weight: 620;
+}
+
+#island .pillar-nav > button[aria-pressed=true]:focus-visible {
+  outline-color: var(--v11-active-ink);
+}
+
+#island .panel-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+#island .panel-header :is(.frame-button, .position-handle) {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+#island .panel-header :is(.frame-button, .position-handle):hover:not([aria-current=true]) {
+  color: var(--text);
+  background: var(--tab-hover);
+}
+
+#island .subnav-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+#island .tab-strip {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+#island .panel-header .detail-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-snap-type: none;
+}
+
+#island .panel-header .detail-tabs > button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#island .panel-header .detail-tabs > button[data-in-pillar=true] {
+  order: 0;
+}
+
+#island .panel-header .detail-tabs > .tab-pillar-spacer {
+  order: 1;
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 100%;
+  height: 1px;
+  pointer-events: none;
+}
+
+#island .panel-header .detail-tabs > button[data-in-pillar=false] {
+  order: 2;
+}
+
+#island .panel-header .detail-tabs > button[aria-current=true] {
+  background: var(--v11-active);
+  color: var(--v11-active-ink);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+#island .panel-tab-title {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--tab-surface);
+  color: var(--tab-focus);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* Bilah cari cepat Ctrl+K */
+#island .quick-jump {
+  grid-row: 2;
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--pane);
+}
+
+#island .quick-jump input {
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+#island .quick-jump-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#island .quick-jump-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 11px;
+}
+
+#island .quick-jump-item:hover {
+  background: var(--v11-active);
+  color: var(--v11-active-ink);
+}
+
+#island .quick-jump-empty {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#island .opening-tip {
+  grid-row: 3;
+}
+
+#island .panel-scroll {
+  grid-row: 4;
+  padding: 5px 6px 2px;
+  background-color: transparent;
+}
+
+/* Ruang aman Pengaturan agar footer Simpan tidak pernah menimpa kontrol di skala 1 dan 1,5 */
+#island .settings-panel {
+  max-height: calc(var(--panel-limit) - 84px - var(--settings-tip-space, 0px));
+}
+
+/* Kisi 2 kolom ringkas untuk Tampilan V18 agar seluruh pilihan (termasuk 3 material & kepadatan) muat tanpa terpotong jendela */
+#island .appearance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 10px;
+}
+
+#island .appearance-grid .setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-height: 0;
+  padding-block: 2px;
+  border-bottom: 0;
+}
+
+#island .appearance-grid .setting-row strong {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#island .appearance-grid .setting-row select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Penyesuaian tinggi tab Focus & Notes agar tetap kompak di bawah batas 380px / 340px dengan header 2 tingkat */
+#island [data-active-tab=focus] .focus-ring {
+  width: 88px;
+  height: 88px;
+  margin-bottom: 0;
+}
+
+#island [data-active-tab=focus] .focus-ring output {
+  font-size: 21px;
+}
+
+#island [data-active-tab=focus] .focus-panel {
+  gap: 4px;
+}
+
+#island .panel .note-body-input {
+  height: 46px;
+}
+
+#island .panel .notes-editor:has(.note-images:not([hidden])) .note-body-input {
+  height: 38px;
+}
+
+#island .panel .notes-sidebar {
+  gap: 3px;
+}
+
+#island .panel .note-row {
+  min-height: 27px;
+  padding: 2px 4px;
+}
+
+/* === 6. Kisi Pencapaian Streak 3x5 (nol luap pada "100 refocuses" & "Beat your best") [Diubah oleh Gemini - 2026-12-01] === */
+#island .guard-overview {
+  grid-template-columns: minmax(0, 1.24fr) minmax(0, .76fr);
+  gap: 8px;
+}
+
+#island .guard-overview:has(.guard-reflection:empty) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#island .guard-achievements ul {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+#island .guard-achievements li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 2px 3px;
+  border-radius: 6px;
+  font-size: 9.8px;
+  white-space: nowrap;
+}
+
+#island .guard-achievements li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Anchor samping / sudut tetap kompak dan bersih */
+#island:not([data-anchor=top]) .pillar-nav > button span {
+  display: none;
+}
+
+#island:not([data-anchor=top]) .panel-header .detail-tabs > button span {
+  display: none;
+}

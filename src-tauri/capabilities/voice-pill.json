@@ -1,0 +1,13 @@
+{
+  "identifier": "voice-pill",
+  "description": "Non-activating voice typing status",
+  "windows": [
+    "voice-pill"
+  ],
+  "permissions": [
+    "read-language",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "voice-pill"
+  ]
+}
