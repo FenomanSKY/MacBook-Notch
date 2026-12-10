@@ -1,157 +1,85 @@
-# MacBook Notch
+<!-- [Diubah oleh Gemini - 2026-12-10] Dokumentasi utama MacBook Notch v2.0.0 (Pure Native Rust + Anti-Porn 18+ Global & ID + Launcher Berikon + Windows Pro Suite Lengkap) -->
+# MacBook Notch v2 (Pure Native Rust)
 
-**MacBook Notch** brings an Apple MacBook-inspired OLED dynamic notch, Live Wings, native hardware HUD, drag-and-drop file tray, offline voice dictation, and focus tools to **Windows 11** — built natively with **Tauri 2 (Rust)** and **Vanilla TypeScript (Vite)**.
+Interactive macOS-inspired Dynamic Island & Desktop Productivity Suite for Windows 10/11 — engineered in **100% Pure Native Rust** using **Direct3D 11 + Direct2D 1 + DirectWrite + DirectComposition + `DwmFlush` VSync**.
 
-> **Notice:** MacBook Notch is an independent open-source project for Windows. It is not affiliated with, sponsored by, or endorsed by Apple Inc. "MacBook" is a trademark of Apple Inc.
+**Zero WebView2 · Zero Electron · Zero Node.js runtime · ~1.3 MB release binary · 0 active network sockets at idle · MIT License.**
 
-![MacBook Notch expanded media cockpit](docs/screenshots/overview.png)
+---
 
-| Custom Center Indicator (No Fake Camera Dot) | Live Wings Idle Strip |
+## Key Features
+
+### 1. Native Notch & Nook Shell (`notch_core` + `notch_render` + `notch_app`)
+- **Click-Through Presisi (`SetWindowRgn` + `HTTRANSPARENT`):** Area di luar kontur kapsul 100% klik-tembus ke aplikasi di belakangnya pada seluruh DPI (100%–150%+).
+- **5 Bentuk Notch:** *Floating* (default OLED pill), *Attached* (kuping cekung 4-busur), *Garis Bloom* (mode 1-klik `Ctrl+Shift+H`), *Notch Ganda*, dan *Ramping*.
+- **3 Material & 4 Bahasa:** *Apple OLED*, *Liquid Glass*, *Titanium* (Dark & Light) dengan dukungan `id`, `en`, `ms`, dan `ar` (RTL).
+- **Drag-Aside 3 Detik:** Tarik kapsul bebas ke mana saja tanpa membuka menu; kembali mulus berpegas setelah jeda 3 detik.
+- **Command Palette (`Ctrl+K`)** & **Settings 7-Tab** native dengan saklar iOS dan pratinjau langsung.
+
+### 2. Fitur Unggulan Fokus & Produktivitas (Unik MacBook Notch)
+- **Focus Guard 3-Tingkat + Anti-Porn 18+ (Global & Indonesia):**
+  - 3 tingkat ketat: **Peringatan** · **Tutup Tab** (UIA + `Ctrl+W` aman) · **Kunci Browser 45 Detik**.
+  - **640+ domain situs dewasa Global & Indonesia** (JAV, Hentai, streaming 18+ lokal & internasional) + **60+ kata kunci** terkurasi + saklar khusus **Anti-Porn 18+** (mematikan wajib jeda 10 menit).
+  - **Pengelola Daftar Situs Terblokir langsung di Pengaturan (`Fokus & Guard`):** lihat, cari, filter (*Kustom Saya* / *Anti-Porn 18+* / *Semua*), gulir halaman, tambah domain ketik langsung, dan hapus domain kustom (dengan cooldown 10 menit).
+  - Helper elevated terpisah **`macbook-notch-guard.exe`** untuk sinkronisasi Windows `hosts` & Scheduled Task (UAC 1×).
+- **Anti-PMO Streak 3×5 + Tanaman Tumbuh:** Check-in harian, 15 lencana pencapaian, kutipan terkurasi harian (tanpa teks Arab), dan latihan napas 4-4-4-4.
+- **Screen Time Harian Lokal:** Melacak aplikasi & situs aktif harian, otomatis mengecualikan idle (>120 dtk) dan menyaring situs terblokir.
+- **Token AI (Claude Code + Codex):** Pemantau log lokal harian lengkap dengan estimasi biaya USD dan % limit Codex.
+- **Drop Tray 3-Zona Otomatis + Unduhan Live:** Drag-and-drop berkas (`WM_DROPFILES`) otomatis membuka Rak File bahkan saat Notch dalam mode bar tipis / garis bloom, kompres ZIP lokal (`tar.exe`), konversi JPG→PDF 1.4 / kompres JPG, serta pemantau unduhan browser aktif.
+- **Auto-Close Mulus Saat Mouse Menjauh:** Panel terbuka menutup otomatis begitu kursor meninggalkan area Notch (kecuali saat disematkan/pin, mengetik input inline, atau peringatan Focus Guard aktif).
+- **Catatan Mini, To-Do, `.ics` Lokal, & Sticky Note Melayang:** Input langsung + parser kalender `.ics` RFC 5545 lokal + Sticky Note yang bisa ditarik dan tersimpan posisinya.
+- **Sembunyikan Banner Notifikasi Windows:** `ShowBanner=0` rekursif per AUMID di `HKCU` dengan jurnal pemulihan otomatis saat dimatikan/keluar.
+- **Audio Fokus Prosedural & Ibadah:** 4 suara fokus offline (Hujan, Brown, Pink, Ombak), 7 nada chime prosedural, pemutar adzan lokal, 5 waktu Salat Kemenag astronomi 100% offline, Hidrasi, dan Mata 20-20-20.
+
+### 3. Utilitas Interaktif & Suite Desktop ala macOS
+- **Sampul Album GSMTC Nyata + WASAPI Mixer + Floating Lyrics (LRCLIB opt-in).**
+- **Screen Snip Wilayah + WinRT OCR Lokal:** Overlay layar penuh interaktif — tarik area untuk memotong tangkapan layar ke `Pictures\Screenshots` sekaligus ekstrak teks otomatis ke clipboard.
+- **Color Picker Loupe 9×9:** Overlay lup piksel 9×9 mengikuti kursor dengan nilai `#RRGGBB`, `RGB`, dan `HSL` 1-klik salin.
+- **Memo Suara Offline (`.WAV`)** via WinMM `waveInOpen` langsung tersimpan di `Documents\MacBookNotch-Memos`.
+- **Transfer File HP ↔ PC (LAN QR Code):** Server HTTP Rust lokal (`8731–8740`) dengan token acak `/u/<token>`, CSP ketat, encoder QR ISO/IEC 18004 pure Rust, dan 0 eksekusi otomatis.
+- **Keuangan Lokal Offline + Kurs Frankfurter** & **Asisten AI BYOK (Gemini 4-Mode: Tanya / Ringkas / Rapikan / Terjemah, API Key terenkripsi Windows DPAPI)**.
+- **Launcher Aplikasi Berikon Windows Asli + Pengaturan Pin:** Menyaring pintasan sistem tak perlu (*Administrative Tools*, *Uninstall*, *Help*), menampilkan ikon asli Windows (`SHGetFileInfoW`) di Notch Launcher & Launchpad, plus sub-tab **Atur Launcher** di Pengaturan untuk memilih dan menyematkan aplikasi favorit.
+- **Bottom Dock Pro ala macOS:** Ikon aplikasi Windows asli, **Live Window Hover Preview (`DwmRegisterThumbnail`)**, **Menu Klik-Kanan Native** (*Fokus / Sematkan / Minimalkan / Tutup*), **Popup Stack Interaktif** untuk **Downloads Terbaru** & **Recycle Bin** (`SHQueryRecycleBinW` + *Kosongkan*), **3 Material Dock** (*Liquid Glass* / *Apple OLED* / *Datar*), deteksi **Lencana Profil Browser** (hanya membaca nama profil), pemulihan `TaskbarCreated`, dan sembunyikan/pulihkan Taskbar Windows aman.
+- **Desktop Top Menu Bar + Control Center Flyout:** Menampilkan menu bar asli aplikasi aktif (`GetMenu`), Z-order bersih tanpa menabrak Notch, serta **Control Center Flyout** dengan slider interaktif **Volume (WASAPI)** & **Kecerahan (WMI)**, **Wi-Fi / Bluetooth / Night Light / Mode Senyap**, **Proyeksi Multi-Layar (`DisplaySwitch`: PC Saja / Duplikat / Perluas / Layar 2)**, dan **Menu Daya** (*Kunci / Tidur / Restart / Launchpad*).
+- **Multi-Widget Desktop Suite (10 Jenis, Hingga 6 Widget Sekaligus):** *Jam & Cuaca*, *Jadwal Salat*, *Pemutar Musik*, *Target Air*, *Daftar Tugas*, *Streak & Guard*, *Sistem & AI*, *Agenda & Libur*, *Catatan Cepat*, dan *Galeri Foto* (WinRT `BitmapDecoder`) — tiap widget bisa ditarik bebas (snap 16 DIP) dan diubah ukuran **S / M / L**, lengkap dengan **Ekspor / Impor Tata Letak Pro (`.json`)**.
+- **Studio Wallpaper Prosedural** (4 preset, opsi *Film Grain*, & rotasi otomatis), **Caps Lock HUD**, **Fullscreen Launchpad**, **Standby Mode OLED**, **Teleprompter Kamera**, dan **Autostart Windows (`HKCU\Run`)**.
+
+---
+
+## Arsitektur Workspace
+
+| Crate / Biner | Tanggung Jawab |
 |---|---|
-| ![Custom Center Indicator](docs/screenshots/notch-idle.png) | ![MacBook Notch Live Wings](docs/screenshots/live-wings.png) |
-
-| Hardware HUD (Brightness / Bluetooth) | Drag-and-Drop Tray | Appearance Settings |
-|---|---|---|
-| ![Hardware HUD](docs/screenshots/hud.png) | ![Drop Tray](docs/screenshots/drop-tray.png) | ![Appearance Settings](docs/screenshots/settings.png) |
-
----
-
-## Which Edition Should I Download?
-
-This project is distributed as **two separate Windows applications & repositories** so users can pick their preferred look immediately (or install **both side-by-side** with separate Start Menu names, binaries, and settings profiles):
-
-| Edition | Repository | Windows Installer | Binary & App ID | Default Idle & Expanded Look |
-|---|---|---|---|---|
-| **Drop Panels** *(Half-Bowl)* | [FenomanSKY/Drop-Panels](https://github.com/FenomanSKY/Drop-Panels) | `Drop-Panels-0.1.1-x64-setup.exe` | `drop-panels.exe` (`com.glassisland.app`) | Minimal beat-reactive top bloom line -> Liquid Glass half-bowl |
-| **MacBook Notch** *(OLED Notch)* | [FenomanSKY/MacBook-Notch](https://github.com/FenomanSKY/MacBook-Notch) | `MacBook-Notch-0.1.1-x64-setup.exe` | `macbook-notch.exe` (`com.glassisland.macbook-notch`) | Concave OLED notch with custom center indicator + Live Wings -> OLED / Glass notch cockpit |
-
-- **Download MacBook Notch:** Grab `MacBook-Notch-0.1.1-x64-setup.exe` from [GitHub Releases](https://github.com/FenomanSKY/MacBook-Notch/releases/latest).
-- **Looking for Drop Panels instead?** Visit [Drop-Panels](https://github.com/FenomanSKY/Drop-Panels).
+| `crates/notch_core` | Domain murni (100% unit-testable, 0 Win32 GUI): physics, layout, Focus Guard, Screen Time, Streak, Prayer Kemenag, Notes, Finance, `.ics`, QR ISO 18004, Prompter, Dock, Settings, i18n |
+| `crates/notch_sensors` | Sensor & worker Windows native (`windows 0.62`): GSMTC + artwork, WASAPI, Privacy, AI Tokens, Focus Guard UIA watcher, WinHTTP opt-in, LAN Transfer, WinRT OCR, Voice Memo WAV, `HICON` extractor, Banner Suppressor, Autostart |
+| `crates/notch_render` | Engine D3D11 + Direct2D 1 + DirectWrite + DirectComposition + `DwmFlush` VSync + Headless WARP Visual QA (78 PNG di DPI 100% & 150%) |
+| `crates/notch_app` | Aplikasi multi-window Win32 (`macbook-notch.exe`) + helper hosts (`macbook-notch-guard.exe`) + `build.rs` ikon `.ico` & `VERSIONINFO` |
 
 ---
 
-## Highlights (MacBook Notch)
+## Build, Test & Packaging
 
-- Starts in **Apple MacBook OLED Notch** mode (`edition.json`: `"macbook-notch"`).
-- **No fake webcam lens dot:** Since Windows monitors don't have a physical camera inside the top notch, the center displays your choice of live indicator — **Clock**, **Clock & Weather**, **Weather**, **CPU & RAM**, **Notifications**, or **Clean (empty)** — configurable in **Settings -> Appearance** with live preview.
-- Idle state fuses smoothly into the top bezel with concave shoulders and expands **Live Wings** (spinning album art, active downloads, 5-bar music equalizer, green camera / amber mic privacy dots) while automatically compacting your center indicator so nothing crowds.
-- Includes **Hardware HUD** (Volume, Brightness, Mute, Caps Lock, Bluetooth battery, Charging pulse), **Quick Mirror** webcam check, and a **3-zone Drop Tray** (`File Shelf`, `Convert`, `Compress`).
-- Supports switching between **Apple OLED**, **Liquid Glass**, and **Titanium** finishes — and you can even preview/switch to the Half-Bowl layout in Settings.
+Jalankan dari *x64 Native Tools Command Prompt for VS 2022* (atau setelah memanggil `vcvars64.bat`):
 
-### Shared Core Features (23 Built-In Tools)
+```powershell
+# Unit test penuh (core, sensors, 78-PNG WARP QA, Win32 click-through)
+cargo test --workspace
 
-- **Media & Audio:** Automatic Windows GSMTC + per-app audio detection (Spotify, YouTube Music, YouTube, Media Player), spinning vinyl record, seek/playback controls, and real-time beat reaction.
-- **System & Device Info:** Live clock, keyless weather via [Open-Meteo](https://open-meteo.com/), battery/charging status, CPU/GPU/RAM/network telemetry, and hardware HUD (Volume, Brightness, Mute, Caps Lock, Bluetooth battery).
-- **5-Pillar Command Center (`Ctrl+K`):** `Now`, `Focus` (Pomodoro + breathing + Streak 3x5 achievements + 3-level Focus Guard), `Desk` (Sticky notes, To-do, Calendar, Eye/Water/Prayer reminders, Quick Mirror, AI local token counter), `Files` (File Shelf, local image/PDF Convert & ZIP Compress, live Downloads tracker), and `System` (Clipboard history, Notifications, App Launcher, Settings).
-- **100% Offline Voice Dictation (`Ctrl+Alt+D`):** Local speech-to-text (English & Indonesian) powered by Sherpa-ONNX with privacy-tagged clipboard paste.
-- **Bilingual UI:** Switch cleanly between **English** and **Indonesian** in Settings.
-- **Low Resource Footprint:** Built with Rust + Tauri 2 + WebView2 low-memory targeting (`~65 MB` typical idle footprint; `< 0.1%` idle CPU).
+# Audit clippy ketat (0 warnings)
+cargo clippy --workspace --all-targets -- -D warnings
 
----
+# Render 78 snapshot visual QA (100% & 150% DPI)
+cargo run --bin macbook-notch -- --render-snapshots qa/snapshots
 
-## Guide for AI Coding Agents
-
-> This section is structured so external AI coding agents (Claude Code, Codex, Cursor, Antigravity, Copilot, OpenCode, etc.) can understand, navigate, test, and modify this repository safely without scanning every file.
-
-### 1. Project Identity & Runtime Contract
-
-```yaml
-app_name: "MacBook Notch"
-edition: "macbook-notch"
-default_layout: "macbook-notch"
-tauri_identifier: "com.glassisland.macbook-notch"
-main_binary: "macbook-notch.exe"
-target_os: "Windows 10/11 x64 (WebView2)"
-frontend: "Vanilla TypeScript + Vite 7 (no React/Vue/framework)"
-backend: "Rust (Tauri 2) + Win32/WinRT APIs + glass_sensors sub-crate"
-ipc_contract: "CONTRACT.md (docs) + src/contract.ts (TS types) + src-tauri/src/commands.rs (Rust)"
+# Build rilis ramping + paket portable ZIP & SHA-256
+cargo build --release --workspace
+powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 ```
 
-### 2. Repository File Map
+## Privasi & Keamanan
+- **Offline-first:** Cuaca (Open-Meteo), Lirik (LRCLIB), Kurs (Frankfurter), LAN Transfer, dan AI BYOK (Gemini) semuanya **opt-in** — aplikasi membuka **0 soket jaringan saat idle**.
+- **0 Telemetri:** Crash log & konfigurasi hanya ditulis lokal di `%LOCALAPPDATA%\MacBookNotch`.
+- **Kunci API Terenkripsi:** API Key Gemini disimpan terenkripsi menggunakan **Windows DPAPI (`CryptProtectData`)**.
 
-| Path | Role & Key Responsibilities |
-|---|---|
-| `edition.json` | Single build-time switch (`"drop-panels"` or `"macbook-notch"`). Read by `vite.config.ts` and `src-tauri/build.rs`. |
-| `CONTRACT.md` | Authoritative IPC command, event, and settings schema shared between frontend and Rust backend. |
-| `src/main.ts` | Primary UI bootstrap, view state machine (`idle` / `hover` / `detail` / `settings`), Live Wings & Bloom status orchestration, event listeners. |
-| `src/contract.ts` | TypeScript interfaces matching `CONTRACT.md` and Rust serde structs. |
-| `src/appearance.ts` | Appearance resolver: layout (`bowl` vs `macbook-notch`), finishes (`liquid-glass`, `apple-notch`, `titanium`), density, notch center indicator (`notchIdleIndicator`), bloom signal priority. |
-| `src/notch.ts`, `src/notch.css` | MacBook Notch live center indicator renderer (Clock / Clock+Weather / Weather / CPU+RAM / Notifications / Clean) and dynamic Live Wings width sizing. |
-| `src/shape.ts` | Parametric geometry & SVG paths for the half-bowl, parallel progress arc (`bowlArcGeometry`), and Apple notch concave-ear contour. |
-| `src/panel.ts` | 5-Pillar Detail view rendering, `Ctrl+K` quick command palette, File Shelf/Downloads/Notes/Streak views. |
-| `src/settings.ts` | Settings UI (Behavior, Appearance, Menu, Launcher, Media, Streak & Focus Guard, Weather/Reminders, Voice Dictation). |
-| `src/backend.ts` | Tauri IPC client wrapper with automatic fallback to `src/mock.ts` when running in a plain browser. |
-| `src/mock.ts` | Deterministic mock backend for `npm run dev` browser preview and Playwright headless QA (`?scenario=...`). |
-| `src/i18n/{en,id}.ts` | Complete English and Indonesian UI dictionaries. |
-| `src/v9.css`, `src/v18.css`, `src/v19.css` | Layered styles for idle bloom line, Liquid Glass/OLED/Titanium finishes, and MacBook Notch Live Wings / HUD / Drop Tray. |
-| `src-tauri/tauri.conf.json` | Tauri bundle metadata (`productName`, `mainBinaryName`, `identifier`, window transparency, NSIS bundling). |
-| `src-tauri/build.rs` | Reads `edition.json` -> injects compile-time `GI_DEFAULT_LAYOUT` env var and Tauri capability permissions. |
-| `src-tauri/src/main.rs` | App startup, WebView2 flags (`--disable-gpu` low-RAM mode), single-instance guard, tray & background loops. |
-| `src-tauri/src/commands.rs` | All `#[tauri::command]` handlers exposed to the frontend. |
-| `src-tauri/src/settings.rs` | Persistent JSON settings (`%APPDATA%/com.glassisland.macbook-notch/settings.json`) and edition-aware defaults. |
-| `src-tauri/src/region.rs` | Win32 GDI `SetWindowRgn` exact hit-test & click-through masking (8 px idle bar, concave notch contour, envelope batching during animations). |
-| `src-tauri/src/beat_loop.rs` & `beat_overlay.rs` | WASAPI loopback audio capture + lightweight Win32 layered window rendering the live beat-reactive bloom line. |
-| `src-tauri/src/drop_target.rs` & `file_tools.rs` | Native OLE `IDropTarget` registration on WebView2 child HWNDs + local image/PDF conversion & ZIP compression. |
-| `src-tauri/src/voice/` | Offline Sherpa-ONNX Zipformer dictation engine + privacy-tagged clipboard `Ctrl+V` text injection (`input.rs`). |
-| `src-tauri/src/guard_hosts.rs` & `guard_watch.rs` | 3-level Focus Guard (`warn` / `force_close` / `lock`), elevated hosts helper (`glass-island-guard.exe`), 10-minute cooldown protection. |
-| `src-tauri/sensors/` | Standalone Rust crate for CPU/GPU/RAM/battery/network metrics and optional local AI CLI token log reader. |
-| `qa/` | Unit tests (`node --test`) and Playwright headless visual/geometry/contrast audits (`verify-v18.mjs`, `verify-v19.mjs`, `ui-v7/`). |
-
-### 3. Essential Commands (Copy-Paste Ready)
-
-```bash
-# Install JS dependencies
-npm ci
-
-# 1) Fast browser preview using mock backend (no Rust compile required)
-npm run dev
-# Open http://127.0.0.1:1420/?scenario=hover-music
-# Other scenarios: idle, hover, hover-dense, detail-device, settings, notch-wings, notch-hud
-
-# 2) Run all automated verification gates
-npm run test:unit                  # Fast Node unit tests (UI logic, i18n, geometry, status)
-npm run test:rust                  # Cargo tests (app + glass_sensors crate)
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
-# 3) Headless Chromium visual & geometry audits (one-time browser install)
-npx playwright-core install chromium
-npm run test:ui                    # Builds web bundle + runs all Playwright suites
-node qa/ui-v18/verify-v18.mjs      # Half-bowl geometry, vinyl concentricity, overlap & contrast check
-node qa/ui-v19/verify-v19.mjs      # 5 visual gates for MacBook Notch & V19 features
-
-# 4) Native Windows desktop development & NSIS installer build
-npm run tauri dev
-npm run tauri build -- --bundles nsis   # Output: src-tauri/target/release/bundle/nsis/
-```
-
-Optional environment overrides:
-- `VITE_EDITION=drop-panels|macbook-notch` and `GI_DEFAULT_LAYOUT=bowl|macbook-notch` — override `edition.json` at build time.
-- `GI_CHROME=<path-to-chrome.exe>` — point Playwright QA scripts to an existing Chrome/Chromium binary.
-
-### 4. Architectural Invariants (Do Not Break)
-
-1. **Zero Continuous CSS Filter Animations at Idle:** Never run infinite CSS animations on `filter: blur(...)` or `drop-shadow(...)` elements during idle — it spikes WebView2 GPU/CPU usage.
-2. **Batch `SetWindowRgn` During Transitions:** Do not call Win32 `SetWindowRgn` every animation frame; expand to a bounding envelope during transitions and tighten once settled (verified by `qa/ui-v7/region-churn.mjs`).
-3. **Keep Sharp Overlays Above `backdrop-filter`:** Progress arcs and scale ticks (`.bowl-arc-overlay`) must stay above `.island-surface` so Liquid Glass blur never softens vector strokes.
-4. **Keep `CONTRACT.md`, `src/contract.ts`, and Rust Serde Structs Synchronized:** Any new setting field must be added to Rust `src-tauri/src/settings.rs` first so `serde` never drops unknown fields on save.
-5. **Respect `hide_on_fullscreen` Consistently:** Windows `SHQueryUserNotificationState()` can report `QUNS_BUSY` even when desktop widgets remain visible; overlay visibility gates must check `hide_on_fullscreen` identically to the main window.
-6. **Windows 11 Notepad-Safe Text Injection:** Offline dictation uses privacy-tagged clipboard paste + `Ctrl+V` (`src-tauri/src/voice/input.rs`) rather than `SendInput(KEYEVENTF_UNICODE)` to avoid `VK_PACKET` character repetition in WinUI 3 RichEdit controls.
-
----
-
-## Privacy & Local-First Design
-
-- **Zero Telemetry & Zero Cloud Accounts:** All notes, clipboard history, streak data, settings, and file shelf references remain strictly local on your machine (`%APPDATA%/com.glassisland.macbook-notch/`).
-- **No Bundled Keys or User Data:** This public repository contains only source code, synthetic test fixtures, and mock screenshots.
-- **Keyless Weather:** Weather uses [Open-Meteo](https://open-meteo.com/) directly without API keys.
-- **Optional Local Voice Model:** Offline dictation downloads the open-source Sherpa-ONNX speech model only if you enable voice dictation.
-- **Transparent Focus Guard:** Website blocking writes clearly delimited `# >>> Glass Island Guard >>>` entries to `C:\Windows\System32\drivers\etc\hosts` via a one-time UAC-approved Scheduled Task helper (`glass-island-guard.exe`, preserved for upgrade compatibility) with a 10-minute cooldown before weakening rules.
-
-## System Requirements
-
-- **Users (Prebuilt Installer):** Windows 10 or Windows 11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
-- **Building from Source:** [Rust](https://rustup.rs/) (MSVC toolchain), Visual Studio Build Tools (*Desktop development with C++*), and Node.js 20.19+ or 22.12+.
-
-## License
-
-[MIT](LICENSE)
+## Lisensi
+[MIT License](LICENSE)

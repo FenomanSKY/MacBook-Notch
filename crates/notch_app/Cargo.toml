@@ -1,0 +1,38 @@
+# [Diubah oleh Gemini - 2026-12-08] Biner utama MacBook Notch v2 (100% Native Rust Win32 + DirectComposition)
+[package]
+name = "notch_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "macbook-notch"
+path = "src/main.rs"
+
+[[bin]]
+name = "macbook-notch-guard"
+path = "src/bin/guard_helper.rs"
+
+[dependencies]
+notch_core = { path = "../notch_core" }
+notch_render = { path = "../notch_render" }
+notch_sensors = { path = "../notch_sensors" }
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
