@@ -278,6 +278,23 @@ pub fn trigger_sync_hosts_via_task() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// Mengembalikan `(user_idle_secs, last_input_tick_dwtime)` 100% lokal (0 keylogger, 0 hook).
+pub fn query_user_input_idle() -> (u32, u32) {
+    unsafe {
+        let mut lii = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if GetLastInputInfo(&mut lii).as_bool() {
+            let now_low = GetTickCount64() & 0xFFFF_FFFF;
+            let delta_ms = now_low.wrapping_sub(lii.dwTime as u64) & 0xFFFF_FFFF;
+            ((delta_ms / 1_000) as u32, lii.dwTime)
+        } else {
+            (0, 0)
+        }
+    }
+}
+
 fn idle_ms() -> u64 {
     unsafe {
         let mut lii = LASTINPUTINFO {

@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Jendela Settings native 2-kolom 7-tab (Anti-Porn 18+ & Daftar Domain, Pengatur Pin Launcher Berikon, & Windows Pro Suite 3 Sub-Tab)
+// [Diubah oleh Gemini - 2026-12-11] Jendela Settings native 2-kolom 7-tab (+ kontrol Idle Companion "Hi!" & Pengingat Salat Obrolan + tombol uji langsung)
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -6,11 +6,13 @@ use crate::scenes::notch_idle::render_idle_with_y_offset;
 use crate::widgets::{draw_card, draw_colored_pill, draw_ios_toggle, HitMap};
 use notch_core::calendar_id::format_bytes_short;
 use notch_core::dock::{DesktopWidgetKind, DisplayProjectionMode};
-use notch_core::guard::{default_domains, StrictMode};
+use notch_core::guard::{default_domains, default_keywords, GuardEntryKind, StrictMode};
 use notch_core::i18n::{material_label, shape_label, t, TextKey};
 use notch_core::layout::{solve_settings_layout, RectF};
 use notch_core::navigation::{SettingsInlineFocus, ShellState, UiAction};
-use notch_core::settings::{Language, NavBarStyle, NotchShape, SurfaceMaterial, ThemeMode};
+use notch_core::settings::{
+    Language, NavBarStyle, NotchShape, NotifUiStyle, SurfaceMaterial, ThemeMode,
+};
 use notch_core::theme::{Rgba, ThemePalette};
 
 pub fn render_settings_window(
@@ -81,13 +83,26 @@ pub fn render_settings_window(
     }
 
     // Banner pratinjau langsung kapsul OLED di kanan atas
+    // Saat membuka Umum -> Notif & Gaya, pratinjau otomatis memperlihatkan gaya UI notif terpilih secara langsung!
     draw_card(c, layout.preview_banner, 16.0, p, false);
     let mut preview_state = state.clone();
     preview_state.drag.reset_home();
+    if state.settings_tab == 0 && state.settings_general_subtab == 1 {
+        preview_state.music_playing = false;
+        preview_state.companion.trigger_prayer_reminder(
+            notch_core::prayer::PrayerName::Maghrib,
+            17 * 60 + 58,
+            None,
+            state.settings.language,
+            true,
+        );
+        preview_state.companion.speech_spring.snap(1.0);
+        preview_state.companion.speech_reveal = 1.0;
+    }
     let preview_extra_y = if preview_state.settings.effective_shape() == NotchShape::Attached {
         layout.preview_banner.y + 1.0
     } else {
-        layout.preview_banner.y + 14.0
+        layout.preview_banner.y + 16.0
     };
     let _ = render_idle_with_y_offset(
         c,
@@ -96,12 +111,19 @@ pub fn render_settings_window(
         p,
         preview_extra_y,
     );
-    let hint_txt = state
-        .status_toast
-        .as_deref()
-        .unwrap_or_else(|| t(lang, TextKey::ActionDragHint));
+    let hint_txt = if let Some(toast) = state.status_toast.as_deref() {
+        toast.to_string()
+    } else if state.settings_tab == 0 && state.settings_general_subtab == 1 {
+        format!(
+            "Pratinjau gaya '{}' — {}",
+            state.settings.notif_ui_style.label_id(),
+            state.settings.notif_ui_style.desc_id()
+        )
+    } else {
+        t(lang, TextKey::ActionDragHint).to_string()
+    };
     c.draw_text_top(
-        hint_txt,
+        &hint_txt,
         RectF::new(
             layout.preview_banner.x + 12.0,
             layout.preview_banner.bottom() - 24.0,
@@ -341,20 +363,37 @@ fn render_behavior_settings(
     hits: &mut HitMap,
 ) {
     let mut y = inner.y;
-    c.draw_text_top(
-        "Interaksi Sentuh, Hover & Drag-Aside",
-        RectF::new(inner.x, y, inner.w, 20.0),
-        13.5,
-        TextWeight::Bold,
-        TextAlign::Left,
-        p.text_primary,
-    );
-    y += 30.0;
+    // Sub-tab bersih: [Interaksi & Sistem] | [Notif & 5 Gaya UI]
+    let sub_w = ((inner.w - 8.0) * 0.5).max(120.0);
+    for (idx, label) in ["Interaksi & Sistem", "Notif & 5 Gaya UI"]
+        .into_iter()
+        .enumerate()
+    {
+        let r = RectF::new(inner.x + (idx as f32) * (sub_w + 8.0), y, sub_w, 26.0);
+        let act = UiAction::SettingsGeneralSubTab(idx);
+        let active = state.settings_general_subtab == idx;
+        draw_option_pill(
+            c,
+            hits,
+            r,
+            label,
+            active,
+            state.hovered_action == Some(act),
+            act,
+            p,
+        );
+    }
+    y += 34.0;
+
+    if state.settings_general_subtab == 1 {
+        render_notif_style_settings(c, RectF::new(inner.x, y, inner.w, inner.bottom() - y), state, p, hits);
+        return;
+    }
 
     draw_toggle_row(
         c,
         hits,
-        RectF::new(inner.x, y, inner.w, 32.0),
+        RectF::new(inner.x, y, inner.w, 28.0),
         "Mode Drag-Aside (geser kapsul bebas tanpa buka menu)",
         &format!("Balik {}s", state.settings.drag_return_delay_ms / 1000),
         state.settings.drag_aside_enabled,
@@ -362,11 +401,11 @@ fn render_behavior_settings(
         Some(UiAction::CycleDragDelay),
         p,
     );
-    y += 40.0;
+    y += 34.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(inner.x, y, inner.w, 32.0),
+        RectF::new(inner.x, y, inner.w, 28.0),
         "Buka hanya dengan klik (OFF = Hover 180ms & Sentuh langsung)",
         if state.settings.click_to_open { "Klik" } else { "Hover+Sentuh" },
         state.settings.click_to_open,
@@ -374,7 +413,19 @@ fn render_behavior_settings(
         None,
         p,
     );
-    y += 35.0;
+    y += 34.0;
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(inner.x, y, inner.w, 28.0),
+        "Animasi Mata Companion Idle (kedip, lirik & fokus ketik)",
+        if state.settings.show_idle_blink { "Aktif" } else { "Mati" },
+        state.settings.show_idle_blink,
+        UiAction::ToggleIdleCompanion,
+        None,
+        p,
+    );
+    y += 34.0;
     draw_toggle_row(
         c,
         hits,
@@ -386,7 +437,7 @@ fn render_behavior_settings(
         None,
         p,
     );
-    y += 35.0;
+    y += 34.0;
     draw_toggle_row(
         c,
         hits,
@@ -398,7 +449,7 @@ fn render_behavior_settings(
         None,
         p,
     );
-    y += 35.0;
+    y += 34.0;
     draw_toggle_row(
         c,
         hits,
@@ -410,7 +461,7 @@ fn render_behavior_settings(
         None,
         p,
     );
-    y += 35.0;
+    y += 34.0;
     draw_toggle_row(
         c,
         hits,
@@ -422,6 +473,156 @@ fn render_behavior_settings(
         None,
         p,
     );
+}
+
+fn render_notif_style_settings(
+    c: &Canvas<'_>,
+    area: RectF,
+    state: &ShellState,
+    p: &ThemePalette,
+    hits: &mut HitMap,
+) {
+    let mut y = area.y;
+    let gap = 6.0;
+
+    // 1. Pilih 1 dari 5 gaya UI notif minimalis
+    c.draw_text_top(
+        "5 Gaya UI Notif Minimalis (menyatu dengan kapsul idle)",
+        RectF::new(area.x, y, area.w, 16.0),
+        11.5,
+        TextWeight::SemiBold,
+        TextAlign::Left,
+        p.text_secondary,
+    );
+    y += 20.0;
+    let bw5 = ((area.w - gap * 4.0) / 5.0).max(52.0);
+    for (i, &style) in NotifUiStyle::ALL.iter().enumerate() {
+        let r = RectF::new(area.x + (i as f32) * (bw5 + gap), y, bw5, 26.0);
+        let act = UiAction::SetNotifUiStyle(style);
+        draw_option_pill(
+            c,
+            hits,
+            r,
+            style.label_id(),
+            state.settings.notif_ui_style == style,
+            state.hovered_action == Some(act),
+            act,
+            p,
+        );
+    }
+    y += 34.0;
+
+    // 2. Filter granular: atur notif apa saja yang boleh muncul
+    c.draw_text_top(
+        "Pilih Notif yang Muncul (otomatis sopan saat rapat / mic aktif)",
+        RectF::new(area.x, y, area.w, 16.0),
+        11.5,
+        TextWeight::SemiBold,
+        TextAlign::Left,
+        p.text_secondary,
+    );
+    y += 20.0;
+
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(area.x, y, area.w, 25.0),
+        "Waktu Salat (10m sebelum & tepat masuk waktu)",
+        if state.settings.prayer_reminder_enabled { "Aktif" } else { "Mati" },
+        state.settings.prayer_reminder_enabled,
+        UiAction::TogglePrayerReminder,
+        None,
+        p,
+    );
+    y += 29.0;
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(area.x, y, area.w, 25.0),
+        "Sapaan Idle & 'Hi!' (saat laptop diam tidak dipakai)",
+        if state.settings.notif_greeting_enabled { "Aktif" } else { "Mati" },
+        state.settings.notif_greeting_enabled,
+        UiAction::ToggleNotifGreeting,
+        None,
+        p,
+    );
+    y += 29.0;
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(area.x, y, area.w, 25.0),
+        "Fokus Mengetik, Istirahat Mata 20-20-20 & Pomodoro",
+        if state.settings.notif_typing_care_enabled { "Aktif" } else { "Mati" },
+        state.settings.notif_typing_care_enabled,
+        UiAction::ToggleNotifTypingCare,
+        None,
+        p,
+    );
+    y += 29.0;
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(area.x, y, area.w, 25.0),
+        "Musik (bisikan judul ringkas saat ganti lagu)",
+        if state.settings.notif_music_enabled { "Aktif" } else { "Mati" },
+        state.settings.notif_music_enabled,
+        UiAction::ToggleNotifMusic,
+        None,
+        p,
+    );
+    y += 29.0;
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(area.x, y, area.w, 25.0),
+        "Minum Air per Jam & Peringatan Baterai Lemah",
+        if state.settings.notif_wellness_battery_enabled { "Aktif" } else { "Mati" },
+        state.settings.notif_wellness_battery_enabled,
+        UiAction::ToggleNotifWellnessBattery,
+        None,
+        p,
+    );
+    y += 33.0;
+
+    // 3. Baris 5 tombol uji cepat kondisi lapangan langsung di kapsul atas
+    c.draw_text_top(
+        "Uji langsung di notch atas:",
+        RectF::new(area.x, y, area.w, 15.0),
+        10.8,
+        TextWeight::Medium,
+        TextAlign::Left,
+        p.text_muted,
+    );
+    y += 18.0;
+    let tests: [(&str, UiAction); 5] = [
+        ("Salat", UiAction::CompanionTestPrayerReminder),
+        ("Idle Hi!", UiAction::CompanionTestGreeting),
+        ("Ketik", UiAction::CompanionTestTypingCare),
+        ("Musik", UiAction::CompanionTestMusic),
+        ("Air", UiAction::CompanionTestWater),
+    ];
+    for (i, (lbl, act)) in tests.into_iter().enumerate() {
+        let r = RectF::new(area.x + (i as f32) * (bw5 + gap), y, bw5, 24.0);
+        let hov = state.hovered_action == Some(act);
+        draw_colored_pill(
+            c,
+            hits,
+            r,
+            lbl,
+            None,
+            if hov {
+                p.accent_blue
+            } else {
+                p.accent_blue.with_alpha(0.18)
+            },
+            if hov {
+                Rgba::from_hex(0xFFFFFF, 1.0)
+            } else {
+                p.accent_blue
+            },
+            act,
+        );
+    }
 }
 
 fn render_nook_nav_settings(
@@ -514,13 +715,18 @@ fn render_guard_settings(
 ) {
     let mut y = inner.y;
     let anti_porn_count = default_domains().len();
+    let anti_porn_kw_count = default_keywords().len();
     let custom_count = state.guard.blocker.domains.len();
-    let total_active = state.guard.effective_domains().len();
+    let custom_kw_count = state.guard.blocker.keywords.len();
+    let total_active_dom = state.guard.effective_domains().len();
+    let total_active_kw = state.guard.effective_keywords().len();
 
     c.draw_text_top(
-        &format!("Focus Guard, Anti-Porn 18+ & Daftar Blokir ({total_active} aktif)"),
+        &format!(
+            "Focus Guard · {total_active_dom} domain · {total_active_kw} kata kunci aktif"
+        ),
         RectF::new(inner.x, y, inner.w, 18.0),
-        12.8,
+        12.5,
         TextWeight::Bold,
         TextAlign::Left,
         p.text_primary,
@@ -634,11 +840,18 @@ fn render_guard_settings(
         if add_focused { 1.3 } else { 0.8 },
         if add_focused { p.accent_blue } else { Rgba::from_hex(0xFFFFFF, 0.14) },
     );
+    let is_kw_tab = state.guard_list_filter == 1;
     let add_lbl = if state.settings_guard_input.is_empty() {
         if add_focused {
-            "Ketik domain (mis. reddit.com)|".to_string()
+            if is_kw_tab {
+                "Ketik kata kunci (mis. judol, slot gacor)|".to_string()
+            } else {
+                "Domain (reddit.com) / kata kunci (judol)|".to_string()
+            }
+        } else if is_kw_tab {
+            "Klik untuk tambah kata kunci blokir...".to_string()
         } else {
-            "Klik untuk tambah domain blokir...".to_string()
+            "Tambah domain atau kata kunci blokir...".to_string()
         }
     } else if add_focused {
         format!("{}|", state.settings_guard_input)
@@ -648,7 +861,7 @@ fn render_guard_settings(
     c.draw_text(
         &add_lbl,
         RectF::new(add_box.x + 8.0, add_box.y, add_box.w - 16.0, add_box.h),
-        10.2,
+        10.0,
         TextWeight::Medium,
         TextAlign::Left,
         if state.settings_guard_input.is_empty() { p.text_muted } else { p.text_primary },
@@ -659,9 +872,13 @@ fn render_guard_settings(
         c,
         hits,
         RectF::new(add_box.right() + gap, y, add_btn_w, 25.0),
-        "+ Blokir",
+        if is_kw_tab { "+ Kata" } else { "+ Blokir" },
         None,
-        p.accent_blue,
+        if is_kw_tab {
+            Rgba::from_hex(0xA78BFA, 1.0)
+        } else {
+            p.accent_blue
+        },
         Rgba::from_hex(0xFFFFFF, 1.0),
         UiAction::SettingsSubmitGuardAdd,
     );
@@ -677,9 +894,9 @@ fn render_guard_settings(
     );
     let search_lbl = if state.guard_search_query.is_empty() {
         if search_focused {
-            "Cari domain...|".to_string()
+            "Cari domain / kata...|".to_string()
         } else {
-            "Cari situs terblokir...".to_string()
+            "Cari situs / kata kunci...".to_string()
         }
     } else if search_focused {
         format!("{}|", state.guard_search_query)
@@ -689,7 +906,7 @@ fn render_guard_settings(
     c.draw_text(
         &search_lbl,
         RectF::new(search_box.x + 8.0, search_box.y, search_box.w - 16.0, search_box.h),
-        10.2,
+        10.0,
         TextWeight::Medium,
         TextAlign::Left,
         if state.guard_search_query.is_empty() { p.text_muted } else { p.text_primary },
@@ -697,13 +914,23 @@ fn render_guard_settings(
     hits.push(search_box, UiAction::SettingsFocusGuardSearch);
     y += 30.0;
 
-    // Tab filter daftar domain: Kustom Saya | Anti-Porn 18+ | Semua
+    // 4 Tab filter daftar blokir: Domain | Kata Kunci | Anti-Porn 18+ | Semua
     let f_tabs = [
-        (format!("Kustom Saya ({custom_count})"), 0usize),
-        (format!("Anti-Porn 18+ ({anti_porn_count})"), 1usize),
-        (format!("Semua ({})", custom_count + anti_porn_count), 2usize),
+        (format!("Domain ({custom_count})"), 0usize),
+        (
+            format!("Kata Kunci ({})", custom_kw_count + anti_porn_kw_count),
+            1usize,
+        ),
+        (format!("Anti-Porn ({anti_porn_count})"), 2usize),
+        (
+            format!(
+                "Semua ({})",
+                custom_count + custom_kw_count + anti_porn_count + anti_porn_kw_count
+            ),
+            3usize,
+        ),
     ];
-    let fw = ((inner.w - gap * 2.0) / 3.0).max(100.0);
+    let fw = ((inner.w - gap * 3.0) / 4.0).max(80.0);
     for (lbl, idx) in f_tabs {
         let r = RectF::new(inner.x + (idx as f32) * (fw + gap), y, fw, 21.0);
         let active = state.guard_list_filter == idx;
@@ -713,14 +940,22 @@ fn render_guard_settings(
             r,
             &lbl,
             None,
-            if active { p.accent_blue } else { p.shell_bg.with_alpha(0.60) },
+            if active {
+                if idx == 1 {
+                    Rgba::from_hex(0xA78BFA, 1.0)
+                } else {
+                    p.accent_blue
+                }
+            } else {
+                p.shell_bg.with_alpha(0.60)
+            },
             if active { Rgba::from_hex(0xFFFFFF, 1.0) } else { p.text_secondary },
             UiAction::GuardListFilter(idx),
         );
     }
     y += 25.0;
 
-    // Tabel 6 baris daftar domain terblokir (terlihat jelas + badge sumber + hapus kustom)
+    // Tabel 6 baris daftar domain & kata kunci terblokir (terlihat jelas + badge sumber + hapus kustom)
     let all_rows = state
         .guard
         .list_blocked_domains(state.guard_list_filter, &state.guard_search_query);
@@ -738,8 +973,10 @@ fn render_guard_settings(
         c.draw_text(
             if state.guard_list_filter == 0 && state.guard_search_query.is_empty() {
                 "Belum ada domain kustom — ketik domain di atas lalu klik + Blokir"
+            } else if state.guard_list_filter == 1 && state.guard_search_query.is_empty() {
+                "Belum ada kata kunci — ketik kata/frasa di atas lalu klik + Kata"
             } else {
-                "Tidak ada situs yang cocok dengan pencarian"
+                "Tidak ada domain atau kata kunci yang cocok dengan pencarian"
             },
             empty_r,
             10.5,
@@ -756,8 +993,12 @@ fn render_guard_settings(
             let badge_w = 96.0;
             let del_w = if row.is_custom { 56.0 } else { 0.0 };
             let name_w = (rr.w - badge_w - del_w - 22.0).max(100.0);
+            let display_label = match row.kind {
+                GuardEntryKind::Domain => row.domain.clone(),
+                GuardEntryKind::Keyword => format!("\"{}\"", row.domain),
+            };
             c.draw_text(
-                &row.domain,
+                &display_label,
                 RectF::new(rr.x + 10.0, rr.y, name_w, rr.h),
                 10.8,
                 TextWeight::SemiBold,
@@ -766,10 +1007,15 @@ fn render_guard_settings(
             );
 
             let badge_r = RectF::new(rr.right() - badge_w - del_w - 8.0, rr.y + 3.0, badge_w, rr.h - 6.0);
+            let kw_violet = Rgba::from_hex(0xA78BFA, 1.0);
             let (b_txt, b_bg, b_fg) = if row.pending_remove {
                 ("Pending 10m", p.accent_amber.with_alpha(0.22), p.accent_amber)
+            } else if row.is_custom && row.kind == GuardEntryKind::Keyword {
+                ("Kata Kunci", kw_violet.with_alpha(0.22), kw_violet)
             } else if row.is_custom {
-                ("Kustom Saya", p.accent_blue.with_alpha(0.22), p.accent_blue)
+                ("Domain Kustom", p.accent_blue.with_alpha(0.22), p.accent_blue)
+            } else if row.kind == GuardEntryKind::Keyword {
+                ("Kata 18+", p.accent_green.with_alpha(0.20), p.accent_green)
             } else {
                 ("Anti-Porn 18+", p.accent_green.with_alpha(0.20), p.accent_green)
             };
@@ -804,7 +1050,7 @@ fn render_guard_settings(
         UiAction::GuardListPageDelta(-1),
     );
     c.draw_text(
-        &format!("Hal {} / {} · {} domain (gulir roda mouse)", cur_page + 1, total_pages, total_rows),
+        &format!("Hal {} / {} · {} item (gulir roda mouse)", cur_page + 1, total_pages, total_rows),
         RectF::new(inner.x + 88.0, foot_y, (inner.w - 176.0).max(100.0), 23.0),
         10.0,
         TextWeight::Medium,

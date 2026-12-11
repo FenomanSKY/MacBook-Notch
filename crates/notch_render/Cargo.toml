@@ -1,4 +1,4 @@
-# [Diubah oleh Gemini - 2026-12-08] Crate engine render native D3D11 + Direct2D 1 + DirectWrite + DirectComposition + WARP QA
+# [Diubah oleh Gemini - 2026-12-11] Tambah chrono workspace untuk skenario WARP QA Idle Companion & Pengingat Salat
 [package]
 name = "notch_render"
 version.workspace = true
@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 notch_core = { path = "../notch_core" }
+chrono.workspace = true
 windows-core.workspace = true
 windows-numerics.workspace = true
 

@@ -1,15 +1,19 @@
-// [Diubah oleh Gemini - 2026-12-08] Render 5 bentuk Idle Notch ala Aya OLED + Drag-Aside countdown + Garis Bloom + Fitts top-edge bridge
+// [Diubah oleh Gemini - 2026-12-11] Render 5 bentuk Idle Notch + 5 gaya UI Notif Minimalis + Living Idle (napas rim OLED, eye-tracking kursor, reaksi scroll, wink, sleepy z & bangun kaget)
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
 use crate::widgets::draw_equalizer_bars;
+use notch_core::companion::{ActivityContext, CompanionMood, CompanionSpeech, EyeExpression};
 use notch_core::interaction::DragDodgePhase;
 use notch_core::layout::{solve_idle_geometry, IdleGeometry, RectF};
 use notch_core::navigation::ShellState;
-use notch_core::settings::{IdleSlot, NotchShape, StatusRingSource};
+use notch_core::settings::{
+    HorizontalAnchor, IdleSlot, NotchShape, NotifUiStyle, StatusRingSource,
+};
 use notch_core::theme::{Rgba, ThemePalette};
+use std::f32::consts::PI;
 
-/// Hasil geometri idle aktual (sudah memperhitungkan offset Drag-Aside) untuk hit-testing & `SetWindowRgn` Win32.
+/// Hasil geometri idle aktual (sudah memperhitungkan offset Drag-Aside & gaya notif) untuk hit-testing & `SetWindowRgn` Win32.
 #[derive(Debug, Clone)]
 pub struct IdleRenderBounds {
     pub primary: RectF,
@@ -17,26 +21,27 @@ pub struct IdleRenderBounds {
     pub extra: Option<RectF>,
     pub corner_radius: f32,
     pub concave_ear_radius: f32,
+    pub is_anchored: bool,
 }
 
 impl IdleRenderBounds {
     /// Daftar kontur interaktif `(RectF, corner_radius)` dalam DIP lokal jendela.
-    /// Mencakup jembatan tepi atas (Fitts's Law) HANYA selebar kapsul saat di jangkar atas (`y <= 14 dip`),
-    /// sehingga luar kapsul 100% klik-tembus ke aplikasi di bawahnya.
+    /// Mencakup jembatan tepi atas (Fitts's Law) HANYA selebar kapsul saat di jangkar atas (`is_anchored && y <= 14 dip`),
+    /// sehingga luar kapsul dan bekas posisi saat Drag-Aside 100% klik-tembus ke aplikasi di bawahnya.
     pub fn hit_shapes(&self) -> Vec<(RectF, f32)> {
         let mut out = Vec::with_capacity(5);
+        let anchored = self.is_anchored;
         let push_capsule = |out: &mut Vec<(RectF, f32)>, r: RectF, radius: f32, ear: f32| {
             let x = (r.x - ear).max(0.0);
             let w = r.w + ear * 2.0;
-            let eff_h = if r.h <= 10.0 && r.y <= 14.0 {
+            let eff_h = if anchored && r.h <= 10.0 && r.y <= 14.0 {
                 (r.bottom().max(14.0) - r.y).max(r.h)
             } else {
                 r.h
             };
             let eff_r = if ear > 0.0 { 0.0 } else { radius.min(eff_h * 0.5) };
             out.push((RectF::new(x, r.y, w, eff_h), eff_r));
-            // Jembatan tepi atas Fitts's Law HANYA selebar bagian datar atas kapsul
-            if r.y > 0.0 && r.y <= 14.0 {
+            if anchored && r.y > 0.0 && r.y <= 14.0 {
                 let inset = (eff_r * 0.35).min(r.w * 0.25);
                 let bw = (r.w - inset * 2.0).max(16.0);
                 out.push((RectF::new(r.x + inset, 0.0, bw, r.y + 4.0), 0.0));
@@ -52,14 +57,12 @@ impl IdleRenderBounds {
         out
     }
 
-    /// Mencakup jembatan tepi atas (Fitts's Law) saat kapsul berada di jangkar atas layar (`y <= 14 dip`),
-    /// sehingga menyentuh tepi paling atas monitor langsung mengenai notch tanpa celah mati.
     pub fn contains(&self, x: f32, y: f32) -> bool {
         self.hit_shapes().into_iter().any(|(r, _)| r.contains(x, y))
     }
 }
 
-/// Merender state Idle untuk semua 5 bentuk (Floating, Attached, Minimal/Garis Bloom, Dual, Thin).
+/// Merender state Idle untuk semua 5 bentuk + 5 gaya UI notifikasi minimalis yang menyatu dengan kapsul idle.
 pub fn render_idle(
     c: &Canvas<'_>,
     canvas_w: f32,
@@ -79,6 +82,7 @@ pub fn render_idle_with_y_offset(
 ) -> IdleRenderBounds {
     let live_wings = state.music_playing || state.cam_active || state.mic_active;
     let mut geo = solve_idle_geometry(canvas_w, &state.settings, live_wings, state.beat_level);
+    let is_anchored = state.drag.can_expand_menu();
 
     let (ox, oy) = state.drag.offset_xy();
     let total_oy = oy + extra_y;
@@ -87,6 +91,30 @@ pub fn render_idle_with_y_offset(
     }
 
     let shape = state.settings.effective_shape();
+
+    // Bila notifikasi Companion aktif & tidak sedang digeser (Drag-Aside):
+    // Gaya `SideWing` menjaga kapsul idle utama UTUH 100% lalu memekarkan sayap mini di samping kanan;
+    // 4 gaya lainnya tetap memakai tinggi & cangkang OLED yang identik 100% dengan kapsul idle!
+    if is_anchored && state.companion.is_speaking() {
+        if let Some(speech) = &state.companion.speech {
+            if state.settings.notif_ui_style != NotifUiStyle::SideWing
+                || shape == NotchShape::Minimal
+            {
+                return render_minimal_notif_capsule(
+                    c,
+                    canvas_w,
+                    &geo,
+                    shape,
+                    speech,
+                    state,
+                    p,
+                    ox,
+                    total_oy,
+                );
+            }
+        }
+    }
+
     match shape {
         NotchShape::Minimal => {
             c.draw_bloom_line(
@@ -102,6 +130,7 @@ pub fn render_idle_with_y_offset(
                 extra: None,
                 corner_radius: geo.corner_radius,
                 concave_ear_radius: 0.0,
+                is_anchored,
             };
         }
         NotchShape::Attached => {
@@ -114,18 +143,18 @@ pub fn render_idle_with_y_offset(
             );
         }
         NotchShape::DualNotch => {
-            draw_capsule_shell(c, geo.primary, geo.corner_radius, p);
+            draw_capsule_shell_living(c, geo.primary, geo.corner_radius, state, p, is_anchored);
             if let Some(sec) = geo.secondary {
                 draw_capsule_shell(c, sec, geo.corner_radius, p);
                 render_secondary_dual(c, sec, state, p);
             }
         }
         NotchShape::Floating | NotchShape::ThinNotch => {
-            draw_capsule_shell(c, geo.primary, geo.corner_radius, p);
+            draw_capsule_shell_living(c, geo.primary, geo.corner_radius, state, p, is_anchored);
         }
     }
 
-    // Isi 3 slot bersih bergaya Aya (Kiri: cincin baterai hijau + %, Tengah: jam tebal, Kanan: mata/eq/privasi)
+    // Isi 3 slot bersih bergaya Aya (Kiri: cincin baterai hijau + %, Tengah: jam tebal, Kanan: mata hidup/eq/privasi)
     if shape == NotchShape::DualNotch {
         draw_battery_slot(
             c,
@@ -151,7 +180,19 @@ pub fn render_idle_with_y_offset(
         draw_slot(c, state.settings.idle_right, geo.slot_right, state, p, 11.5, TextAlign::Right);
     }
 
-    // Indikator Drag-Aside saat sedang ditarik atau tertahan menunggu auto-return 3 detik
+    // Gaya 2 (`SideWing`): kapsul idle utama UTUH 100%, sayap mini OLED identik mekar tepat di sebelah kanan!
+    let mut secondary_bounds = geo.secondary;
+    if is_anchored && state.companion.is_speaking() {
+        if let Some(speech) = &state.companion.speech {
+            if state.settings.notif_ui_style == NotifUiStyle::SideWing {
+                if let Some(wing) = render_side_wing_pill(c, canvas_w, &geo, speech, state, p) {
+                    secondary_bounds = Some(wing);
+                }
+            }
+        }
+    }
+
+    // Indikator Drag-Aside saat sedang ditarik atau tertahan menunggu auto-return
     let mut extra_badge: Option<RectF> = None;
     match state.drag.phase {
         DragDodgePhase::Dragging { .. } => {
@@ -198,15 +239,373 @@ pub fn render_idle_with_y_offset(
 
     IdleRenderBounds {
         primary: geo.primary,
-        secondary: geo.secondary,
+        secondary: secondary_bounds,
         extra: extra_badge,
         corner_radius: geo.corner_radius,
         concave_ear_radius: geo.concave_ear_radius,
+        is_anchored,
     }
 }
 
+/// Gaya 2 (`SideWing`): kapsul mini terpisah tepat di kanan kapsul idle (tinggi, radius, & material OLED 100% identik).
+fn render_side_wing_pill(
+    c: &Canvas<'_>,
+    canvas_w: f32,
+    geo: &IdleGeometry,
+    speech: &CompanionSpeech,
+    state: &ShellState,
+    p: &ThemePalette,
+) -> Option<RectF> {
+    let scale = f32::from(state.settings.scale_percent) / 100.0;
+    let t = state.companion.speech_spring.value.clamp(0.0, 1.0);
+    if t <= 0.05 {
+        return None;
+    }
+    let reveal = state.companion.speech_reveal.clamp(0.15, 1.0);
+    let alpha = (t * reveal).clamp(0.0, 1.0);
+    let (accent, icon_kind) = mood_visuals(speech.mood, p);
+
+    let anchor_right = geo.secondary.unwrap_or(geo.primary).right();
+    let gap = 6.0 * scale;
+    let label = &speech.micro_text;
+    let est_w = (32.0 + (label.chars().count() as f32) * 6.4) * scale;
+    let max_avail = (canvas_w - anchor_right - gap - 8.0 * scale).max(76.0);
+    let target_w = est_w.clamp(94.0 * scale, max_avail.min(168.0 * scale));
+    let w = (24.0 * scale + (target_w - 24.0 * scale) * t).min(max_avail);
+    let h = geo.primary.h;
+    let y = geo.primary.y;
+    let rect = RectF::new(anchor_right + gap, y, w, h);
+    let radius = h * 0.5;
+
+    // Cangkang hitam OLED 100% identik dengan kapsul idle utama (0 border neon)
+    draw_capsule_shell(c, rect, radius, p);
+
+    if t > 0.35 {
+        let icon_sz = (h * 0.50).clamp(11.0, 14.5);
+        let icon_r = RectF::new(
+            rect.x + 9.0 * scale,
+            rect.center_y() - icon_sz * 0.5,
+            icon_sz,
+            icon_sz,
+        );
+        draw_icon(c, icon_kind, icon_r, accent.with_alpha(alpha));
+
+        let tx = icon_r.right() + 5.5 * scale;
+        let tw = (rect.right() - tx - 9.0 * scale).max(16.0);
+        let font_sz = if h <= 26.0 { 10.8 } else { 11.6 } * scale;
+        c.draw_text(
+            label,
+            RectF::new(tx, rect.y, tw, rect.h),
+            font_sz,
+            TextWeight::SemiBold,
+            TextAlign::Left,
+            p.text_primary.with_alpha(alpha),
+        );
+    }
+
+    Some(rect)
+}
+
+/// Merender 4 gaya UI notif 1-kapsul (`InlineMinimal`, `MicroWhisper`, `SplitPill`, `PulseDot`)
+/// dengan tinggi, siluet, & material OLED yang 100% menyatu dengan kapsul idle (ringkas, tanpa border neon/bar norak).
+#[allow(clippy::too_many_arguments)]
+fn render_minimal_notif_capsule(
+    c: &Canvas<'_>,
+    canvas_w: f32,
+    base_geo: &IdleGeometry,
+    shape: NotchShape,
+    speech: &CompanionSpeech,
+    state: &ShellState,
+    p: &ThemePalette,
+    ox: f32,
+    total_oy: f32,
+) -> IdleRenderBounds {
+    let scale = f32::from(state.settings.scale_percent) / 100.0;
+    let style = state.settings.notif_ui_style;
+    let t = state.companion.speech_spring.value.clamp(0.0, 1.0);
+    let reveal = state.companion.speech_reveal.clamp(0.15, 1.0);
+    let (accent, icon_kind) = mood_visuals(speech.mood, p);
+
+    // Tinggi IDENTIK 100% dengan kapsul idle aktif (hanya Minimal garis 7 DIP mekar jadi 24 DIP ramping!)
+    let target_h = if shape == NotchShape::Minimal {
+        24.0 * scale
+    } else {
+        base_geo.primary.h
+    };
+    let h = base_geo.primary.h + (target_h - base_geo.primary.h) * t;
+    let is_thin = target_h <= 26.0 * scale;
+    let font_sz = if is_thin { 11.0 } else { 12.0 } * scale;
+
+    // Hitung lebar ringkas sesuai gaya UI yang dipilih (tidak pernah kepanjangan!)
+    let target_w = match style {
+        NotifUiStyle::MicroWhisper => {
+            // Hampir sama persis lebarnya dengan kapsul idle!
+            let est = (56.0 + (speech.micro_text.chars().count() as f32) * 6.5) * scale;
+            est.clamp(base_geo.primary.w, 252.0 * scale)
+        }
+        NotifUiStyle::SplitPill => {
+            // Kiri notif ringkas | pembatas tipis | kanan jam asli + mata
+            let est = (116.0 + (speech.text.chars().count() as f32) * 6.2) * scale;
+            est.clamp(268.0 * scale, 326.0 * scale)
+        }
+        NotifUiStyle::PulseDot => {
+            let line_len = speech.text.chars().count()
+                + speech.badge.as_ref().map_or(0, |b| b.chars().count() + 3);
+            let est = (54.0 + (line_len as f32) * 6.1) * scale;
+            est.clamp(228.0 * scale, 294.0 * scale)
+        }
+        NotifUiStyle::InlineMinimal | NotifUiStyle::SideWing => {
+            let badge_extra = if speech.badge.is_some() { 38.0 } else { 0.0 };
+            let est = (64.0 + badge_extra + (speech.text.chars().count() as f32) * 6.2) * scale;
+            est.clamp(236.0 * scale, 308.0 * scale)
+        }
+    }
+    .min(canvas_w - 32.0);
+
+    let w = base_geo.primary.w + (target_w - base_geo.primary.w) * t;
+    let base_y = match shape {
+        NotchShape::Attached => 0.0,
+        NotchShape::Minimal => 4.0 * scale,
+        _ => base_geo.primary.y - total_oy,
+    };
+    let y = base_y + total_oy;
+    let margin = 16.0 * scale;
+    let x_home = match state.settings.anchor {
+        HorizontalAnchor::Left => margin,
+        HorizontalAnchor::Center => (canvas_w - w) * 0.5,
+        HorizontalAnchor::Right => (canvas_w - w - margin).max(margin),
+    };
+    let rect = RectF::new(x_home + ox, y, w, h);
+    let ear = if shape == NotchShape::Attached {
+        base_geo.concave_ear_radius
+    } else {
+        0.0
+    };
+    let radius = if shape == NotchShape::Attached {
+        base_geo.corner_radius
+    } else {
+        h * 0.5
+    };
+
+    // Cangkang hitam OLED 100% identik dengan kapsul idle — menyatu mulus, 0 border neon!
+    if shape == NotchShape::Attached {
+        c.draw_attached_notch(rect, radius, ear, p.shell_bg, p.shell_border);
+    } else {
+        draw_capsule_shell(c, rect, radius, p);
+    }
+
+    if t > 0.28 {
+        let alpha = (((t - 0.28) / 0.72).clamp(0.0, 1.0) * reveal).clamp(0.0, 1.0);
+        let pad_x = 11.0 * scale;
+        let icon_sz = (h * 0.50).clamp(11.5, 14.5);
+        let eyes_w = 19.0 * scale;
+        let eyes_rect = RectF::new(rect.right() - pad_x - eyes_w, rect.y, eyes_w, rect.h);
+
+        match style {
+            NotifUiStyle::MicroWhisper => {
+                // Kiri: ikon mikro | Tengah: teks super singkat | Kanan: mata hidup
+                let icon_r = RectF::new(
+                    rect.x + pad_x,
+                    rect.center_y() - icon_sz * 0.5,
+                    icon_sz,
+                    icon_sz,
+                );
+                draw_icon(c, icon_kind, icon_r, accent.with_alpha(alpha));
+                let tx = icon_r.right() + 5.0 * scale;
+                let tw = (eyes_rect.x - tx - 5.0 * scale).max(24.0);
+                c.draw_text(
+                    &speech.micro_text,
+                    RectF::new(tx, rect.y, tw, rect.h),
+                    font_sz,
+                    TextWeight::SemiBold,
+                    TextAlign::Center,
+                    p.text_primary.with_alpha(alpha),
+                );
+                draw_right_companion_indicator(c, eyes_rect, speech, state, p, accent, alpha);
+            }
+            NotifUiStyle::SplitPill => {
+                // Kiri: ikon mikro + teks singkat | Pembatas tipis | Kanan: jam aktual + mata hidup
+                let clock_w = 38.0 * scale;
+                let clock_rect = RectF::new(
+                    eyes_rect.x - clock_w - 4.0 * scale,
+                    rect.y,
+                    clock_w,
+                    rect.h,
+                );
+                let div_x = clock_rect.x - 6.0 * scale;
+                let div_h = rect.h * 0.46;
+                c.draw_line(
+                    div_x,
+                    rect.center_y() - div_h * 0.5,
+                    div_x,
+                    rect.center_y() + div_h * 0.5,
+                    1.0,
+                    p.text_muted.with_alpha(0.38 * alpha),
+                );
+                c.draw_text(
+                    &state.live_clock,
+                    clock_rect,
+                    if is_thin { 11.2 } else { 12.2 } * scale,
+                    TextWeight::Bold,
+                    TextAlign::Center,
+                    p.text_secondary.with_alpha(0.92 * alpha),
+                );
+                draw_right_companion_indicator(c, eyes_rect, speech, state, p, accent, alpha);
+
+                let icon_r = RectF::new(
+                    rect.x + pad_x,
+                    rect.center_y() - icon_sz * 0.5,
+                    icon_sz,
+                    icon_sz,
+                );
+                draw_icon(c, icon_kind, icon_r, accent.with_alpha(alpha));
+                let tx = icon_r.right() + 6.0 * scale;
+                let tw = (div_x - tx - 6.0 * scale).max(24.0);
+                c.draw_text(
+                    &speech.text,
+                    RectF::new(tx, rect.y, tw, rect.h),
+                    font_sz,
+                    TextWeight::SemiBold,
+                    TextAlign::Left,
+                    p.text_primary.with_alpha(alpha),
+                );
+            }
+            NotifUiStyle::PulseDot => {
+                // Zen ultra-minimalis: 1 titik aksen lembut + teks tenang + mata hidup
+                let dot_cx = rect.x + pad_x + 4.0 * scale;
+                let dot_cy = rect.center_y();
+                c.fill_circle(dot_cx, dot_cy, 5.2 * scale, accent.with_alpha(0.22 * alpha));
+                c.fill_circle(dot_cx, dot_cy, 2.8 * scale, accent.with_alpha(alpha));
+
+                let line = match &speech.badge {
+                    Some(b) => format!("{} · {b}", speech.text),
+                    None => speech.text.clone(),
+                };
+                let tx = dot_cx + 9.0 * scale;
+                let tw = (eyes_rect.x - tx - 6.0 * scale).max(24.0);
+                c.draw_text(
+                    &line,
+                    RectF::new(tx, rect.y, tw, rect.h),
+                    font_sz,
+                    TextWeight::Medium,
+                    TextAlign::Left,
+                    p.text_primary.with_alpha(alpha),
+                );
+                draw_right_companion_indicator(c, eyes_rect, speech, state, p, accent, alpha);
+            }
+            NotifUiStyle::InlineMinimal | NotifUiStyle::SideWing => {
+                // Default paling menyatu: ikon mikro + teks singkat + jam/label polos tipis + mata hidup
+                let icon_r = RectF::new(
+                    rect.x + pad_x,
+                    rect.center_y() - icon_sz * 0.5,
+                    icon_sz,
+                    icon_sz,
+                );
+                draw_icon(c, icon_kind, icon_r, accent.with_alpha(alpha));
+
+                let mut text_right = eyes_rect.x - 6.0 * scale;
+                if let Some(badge) = &speech.badge {
+                    let bw = 34.0 * scale;
+                    let br = RectF::new(eyes_rect.x - bw - 5.0 * scale, rect.y, bw, rect.h);
+                    c.draw_text(
+                        badge,
+                        br,
+                        if is_thin { 10.5 } else { 11.2 } * scale,
+                        TextWeight::SemiBold,
+                        TextAlign::Right,
+                        accent.with_alpha(0.92 * alpha),
+                    );
+                    text_right = br.x - 5.0 * scale;
+                }
+
+                let tx = icon_r.right() + 6.5 * scale;
+                let tw = (text_right - tx).max(24.0);
+                c.draw_text(
+                    &speech.text,
+                    RectF::new(tx, rect.y, tw, rect.h),
+                    font_sz,
+                    TextWeight::SemiBold,
+                    TextAlign::Left,
+                    p.text_primary.with_alpha(alpha),
+                );
+                draw_right_companion_indicator(c, eyes_rect, speech, state, p, accent, alpha);
+            }
+        }
+    }
+
+    IdleRenderBounds {
+        primary: rect,
+        secondary: None,
+        extra: None,
+        corner_radius: radius,
+        concave_ear_radius: ear,
+        is_anchored: true,
+    }
+}
+
+fn draw_right_companion_indicator(
+    c: &Canvas<'_>,
+    eyes_rect: RectF,
+    speech: &CompanionSpeech,
+    state: &ShellState,
+    p: &ThemePalette,
+    accent: Rgba,
+    alpha: f32,
+) {
+    if speech.mood == CompanionMood::MusicNow {
+        let eq = RectF::new(
+            eyes_rect.center_x() - 8.5,
+            eyes_rect.center_y() - 5.0,
+            17.0,
+            10.0,
+        );
+        draw_equalizer_bars(c, eq, state.beat_level.max(0.45), accent.with_alpha(alpha));
+    } else {
+        draw_companion_eyes(c, eyes_rect, state, p, Some(accent), alpha);
+    }
+}
+
+fn mood_visuals(mood: CompanionMood, p: &ThemePalette) -> (Rgba, IconKind) {
+    match mood {
+        CompanionMood::Greeting => (Rgba::from_hex(0x64D2FF, 1.0), IconKind::Spark),
+        CompanionMood::PrayerApproaching => (p.accent_amber, IconKind::Mosque),
+        CompanionMood::PrayerNow => (p.accent_green, IconKind::Mosque),
+        CompanionMood::TypingCare => (Rgba::from_hex(0xA78BFA, 1.0), IconKind::Eye),
+        CompanionMood::ScrollCare => (Rgba::from_hex(0x64D2FF, 1.0), IconKind::Eye),
+        CompanionMood::MusicNow => (p.accent_green, IconKind::Music),
+        CompanionMood::Hydration => (Rgba::from_hex(0x32ADE6, 1.0), IconKind::Droplet),
+        CompanionMood::EyeRest => (Rgba::from_hex(0x7D7AFF, 1.0), IconKind::Eye),
+        CompanionMood::Pomodoro => (p.accent_amber, IconKind::Timer),
+        CompanionMood::BatteryLow => (p.accent_red, IconKind::BatteryBolt),
+    }
+}
+
+/// Cangkang OLED dengan napas rim mikro sangat halus agar kapsul idle terasa hidup organik tanpa mengganggu fokus.
+fn draw_capsule_shell_living(
+    c: &Canvas<'_>,
+    rect: RectF,
+    radius: f32,
+    state: &ShellState,
+    p: &ThemePalette,
+    is_anchored: bool,
+) {
+    draw_capsule_shell(c, rect, radius, p);
+    if !is_anchored || !state.settings.show_idle_blink || state.settings.reduced_motion {
+        return;
+    }
+    let breath = 0.5 + 0.5 * state.companion.breath_phase.sin();
+    let rim_tint = match state.companion.activity {
+        ActivityContext::Scrolling => Rgba::from_hex(0x64D2FF, 0.06 + 0.11 * breath),
+        ActivityContext::IdleAway if state.companion.drowsy_level >= 0.45 => {
+            Rgba::from_hex(0xA78BFA, 0.05 + 0.09 * breath)
+        }
+        ActivityContext::Typing => Rgba::from_hex(0xFFFFFF, 0.05 + 0.08 * breath),
+        _ => Rgba::from_hex(0xFFFFFF, 0.04 + 0.10 * breath),
+    };
+    c.stroke_rounded_rect(rect, radius, 0.9, rim_tint);
+}
+
 fn draw_capsule_shell(c: &Canvas<'_>, rect: RectF, radius: f32, p: &ThemePalette) {
-    // Bayangan mikro ketat di bawah kapsul OLED hitam pekat
     c.fill_rounded_rect(
         RectF::new(rect.x, rect.y + 1.2, rect.w, rect.h + 0.6),
         radius,
@@ -340,18 +739,209 @@ fn draw_privacy_dots(c: &Canvas<'_>, rect: RectF, state: &ShellState, p: &ThemeP
             draw_equalizer_bars(c, eq, state.beat_level, p.accent_green);
         }
     } else if state.settings.show_idle_blink {
-        // Mikro-ekspresi mata berkedip lembut / tiga titik halus ala kapsul idle Aya
-        let h = if state.blink_phase > 0.85 { 2.0 } else { 6.5 };
-        c.fill_rounded_rect(
-            RectF::new(rx - 13.0, rect.center_y() - h * 0.5, 2.8, h),
-            1.4,
-            p.text_secondary.with_alpha(0.72),
-        );
-        c.fill_rounded_rect(
-            RectF::new(rx - 6.5, rect.center_y() - h * 0.5, 2.8, h),
-            1.4,
-            p.text_secondary.with_alpha(0.72),
-        );
+        let eyes_w = 19.0_f32.min((rx - rect.x).max(14.0));
+        let eyes_rect = RectF::new(rx - eyes_w, rect.y, eyes_w, rect.h);
+        draw_companion_eyes(c, eyes_rect, state, p, None, 1.0);
+    }
+}
+
+/// Menggambar sepasang mata Companion hidup & ekspresif
+/// (Normal, Blink, LookLeft/Right, FocusDown, ScrollWatch, Wink, Surprised, Happy ^ ^, Pray, MusicGroove, Sleepy + z).
+fn draw_companion_eyes(
+    c: &Canvas<'_>,
+    rect: RectF,
+    state: &ShellState,
+    p: &ThemePalette,
+    tint: Option<Rgba>,
+    alpha: f32,
+) {
+    let comp = &state.companion;
+    let expr = comp.expression;
+    let openness = comp.blink_openness.clamp(0.12, 1.0);
+    let reduced = state.settings.reduced_motion;
+
+    // Napas vertikal mikro + loncatan ceria saat bangun/wink/hover + eye-tracking kursor + reaksi scroll
+    let breath_dy = if reduced {
+        0.0
+    } else {
+        comp.breath_phase.sin() * 0.42
+    };
+    let bounce_dy = if reduced || comp.happy_bounce_ms == 0 {
+        0.0
+    } else {
+        let frac = ((comp.happy_bounce_ms as f32) / 420.0).clamp(0.0, 1.0);
+        -1.55 * (PI * frac).sin()
+    };
+    let expr_dx = match expr {
+        EyeExpression::LookLeft => -1.5,
+        EyeExpression::LookRight => 1.5,
+        _ => 0.0,
+    };
+    let expr_dy = match expr {
+        EyeExpression::FocusDown => 1.35,
+        _ => 0.0,
+    };
+    let live_gaze_x = if matches!(expr, EyeExpression::LookLeft | EyeExpression::LookRight) {
+        0.0
+    } else {
+        comp.gaze_x
+    };
+    let gaze_dx = (expr_dx + live_gaze_x).clamp(-2.3, 2.3);
+    let gaze_dy = (expr_dy + comp.gaze_y + comp.scroll_kick_y + breath_dy + bounce_dy)
+        .clamp(-2.1, 2.2);
+
+    let cy = rect.center_y() + gaze_dy;
+    let spacing = 7.0;
+    let left_cx = rect.center_x() - spacing * 0.5 + gaze_dx;
+    let right_cx = rect.center_x() + spacing * 0.5 + gaze_dx;
+
+    let base_color = match expr {
+        EyeExpression::Happy | EyeExpression::Wink => tint.unwrap_or(Rgba::from_hex(0x64D2FF, 1.0)),
+        EyeExpression::Surprised => tint.unwrap_or(Rgba::from_hex(0xE6F7FF, 1.0)),
+        EyeExpression::ScrollWatch => tint.unwrap_or(Rgba::from_hex(0xA8E6FF, 1.0)),
+        EyeExpression::Pray => tint.unwrap_or(p.accent_green),
+        EyeExpression::Hydrate => tint.unwrap_or(Rgba::from_hex(0x32ADE6, 1.0)),
+        EyeExpression::MusicGroove => tint.unwrap_or(p.accent_green),
+        _ => tint.unwrap_or(p.text_primary.with_alpha(0.86)),
+    }
+    .with_alpha(alpha);
+
+    let is_thin = rect.h <= 26.0;
+    match expr {
+        EyeExpression::Happy => {
+            let w = 2.3;
+            let h = 2.3;
+            for cx in [left_cx, right_cx] {
+                c.draw_line(cx - w, cy + 0.9, cx, cy - h, 1.65, base_color);
+                c.draw_line(cx, cy - h, cx + w, cy + 0.9, 1.65, base_color);
+            }
+        }
+        EyeExpression::Wink => {
+            // Mata kiri terbuka berkilau + mata kanan melengkung kedip senyum
+            let ew: f32 = if is_thin { 2.9 } else { 3.3 };
+            let eh: f32 = if is_thin { 5.8 } else { 7.0 };
+            let r = (ew * 0.5).min(eh * 0.5);
+            c.fill_rounded_rect(
+                RectF::new(left_cx - ew * 0.5, cy - eh * 0.5, ew, eh),
+                r,
+                base_color,
+            );
+            c.fill_circle(
+                left_cx - ew * 0.16,
+                cy - eh * 0.24,
+                0.75,
+                Rgba::from_hex(0xFFFFFF, 0.94 * alpha),
+            );
+            let w = 2.3;
+            let h = 2.1;
+            c.draw_line(right_cx - w, cy + 0.8, right_cx, cy - h, 1.65, base_color);
+            c.draw_line(right_cx, cy - h, right_cx + w, cy + 0.8, 1.65, base_color);
+        }
+        EyeExpression::Surprised => {
+            // Mata membulat ceria saat baru bangun dari mengantuk
+            let ew: f32 = if is_thin { 3.5 } else { 4.0 };
+            let eh: f32 = if is_thin { 6.6 } else { 8.0 };
+            let r = (ew * 0.5).min(eh * 0.5);
+            for cx in [left_cx, right_cx] {
+                c.fill_rounded_rect(
+                    RectF::new(cx - ew * 0.5, cy - eh * 0.5, ew, eh),
+                    r,
+                    base_color,
+                );
+                c.fill_circle(
+                    cx - ew * 0.18,
+                    cy - eh * 0.22,
+                    0.95,
+                    Rgba::from_hex(0xFFFFFF, 0.96 * alpha),
+                );
+                c.fill_circle(
+                    cx + ew * 0.16,
+                    cy + eh * 0.22,
+                    0.45,
+                    Rgba::from_hex(0xFFFFFF, 0.72 * alpha),
+                );
+            }
+        }
+        EyeExpression::Sleepy => {
+            let ew: f32 = 3.8;
+            let eh: f32 = (2.1 * openness).max(1.4);
+            for cx in [left_cx, right_cx] {
+                c.fill_rounded_rect(
+                    RectF::new(cx - ew * 0.5, cy - eh * 0.5 + 0.6, ew, eh),
+                    eh * 0.5,
+                    base_color.with_alpha(0.76 * alpha),
+                );
+                c.draw_line(
+                    cx - ew * 0.52,
+                    cy - 1.3,
+                    cx + ew * 0.52,
+                    cy - 1.3,
+                    1.1,
+                    p.text_muted.with_alpha(0.72 * alpha),
+                );
+            }
+            // Partikel huruf "z" mikro lembut mengapung pelan saat mengantuk
+            if comp.drowsy_level >= 0.45 && !reduced {
+                let z_p = comp.sleep_z_phase.clamp(0.0, 1.0);
+                let z_alpha = (PI * z_p).sin().clamp(0.0, 1.0) * 0.78 * alpha;
+                if z_alpha > 0.05 {
+                    let zx = right_cx + 1.8 + z_p * 1.4;
+                    let zy = rect.y + 1.5 + (1.0 - z_p) * 3.8;
+                    c.draw_text_top(
+                        "z",
+                        RectF::new(zx, zy, 8.0, 10.0),
+                        7.4,
+                        TextWeight::SemiBold,
+                        TextAlign::Left,
+                        Rgba::from_hex(0xC4B5FD, z_alpha),
+                    );
+                }
+            }
+        }
+        EyeExpression::ScrollWatch => {
+            // Mata sedikit memanjang/fokus mengikuti arah guliran scroll
+            let ew: f32 = if is_thin { 3.1 } else { 3.5 };
+            let max_h: f32 = if is_thin { 5.0 } else { 6.0 };
+            let eh = (max_h * openness).max(1.6);
+            let r = (ew * 0.5).min(eh * 0.5);
+            let glint_shift_y = (comp.scroll_kick_y * 0.35).clamp(-0.9, 0.9);
+            for cx in [left_cx, right_cx] {
+                c.fill_rounded_rect(
+                    RectF::new(cx - ew * 0.5, cy - eh * 0.5, ew, eh),
+                    r,
+                    base_color,
+                );
+                if openness > 0.5 {
+                    c.fill_circle(
+                        cx - ew * 0.14,
+                        cy - eh * 0.18 + glint_shift_y,
+                        0.75,
+                        Rgba::from_hex(0xFFFFFF, 0.94 * alpha),
+                    );
+                }
+            }
+        }
+        _ => {
+            let ew: f32 = if is_thin { 2.8 } else { 3.2 };
+            let max_h: f32 = if is_thin { 5.8 } else { 7.0 };
+            let eh = (max_h * openness).max(1.5);
+            let r = (ew * 0.5).min(eh * 0.5);
+            for cx in [left_cx, right_cx] {
+                c.fill_rounded_rect(
+                    RectF::new(cx - ew * 0.5, cy - eh * 0.5, ew, eh),
+                    r,
+                    base_color,
+                );
+                if openness > 0.55 {
+                    c.fill_circle(
+                        cx - ew * 0.16,
+                        cy - eh * 0.24,
+                        0.7,
+                        Rgba::from_hex(0xFFFFFF, 0.90 * alpha),
+                    );
+                }
+            }
+        }
     }
 }
 

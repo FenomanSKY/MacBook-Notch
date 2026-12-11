@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Orchestrator worker tunggal notch_sensors (adaptif hemat CPU -> PostMessageW ke Win32, mencakup Focus Guard, LAN, OCR, AI, Dock Pro, Stacks, Top Bar Menu, Photo Gallery)
+// [Diubah oleh Gemini - 2026-12-11] Hubungkan SensorCommand::PlayLocalWav ke SoundEngine::play_local_wav (fallback AdzanChime)
 
 use crate::audio_synth::SoundEngine;
 use crate::audio_win::{sample_audio_sessions, toggle_mute_pid};
@@ -395,6 +395,11 @@ fn run_worker(
             }
             Ok(SensorCommand::PlayTone(preset)) => {
                 sound_eng.play_tone(preset);
+            }
+            Ok(SensorCommand::PlayLocalWav(path)) => {
+                if !sound_eng.play_local_wav(&path) {
+                    sound_eng.play_tone(notch_core::settings::TonePreset::AdzanChime);
+                }
             }
             Ok(SensorCommand::CompressShelfZip(paths)) => match compress_paths_to_zip(&paths) {
                 Ok(out) => {

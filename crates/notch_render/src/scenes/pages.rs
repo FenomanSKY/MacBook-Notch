@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Cangkang panel terbuka & 8 halaman (Launcher berikon asli + Anti-Porn 18+ badge + Drop Tray armed + Caps Lock HUD)
+// [Diubah oleh Gemini - 2026-12-11] Cangkang panel terbuka & 8 halaman (+ tombol cepat blokir kata kunci di sub-tab Focus Guard)
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -1247,12 +1247,8 @@ fn render_focus_guard_subtab(
     }
 
     let dom_count = state.guard.effective_domains().len();
-    let anti_porn_tag = if state.guard.blocker.default_list {
-        "Anti-Porn 18+ ON"
-    } else {
-        "Anti-Porn OFF"
-    };
-    let hosts_txt = format!("{dom_count} domain · {anti_porn_tag}");
+    let kw_count = state.guard.effective_keywords().len();
+    let hosts_txt = format!("{dom_count} dom · {kw_count} kata kunci");
     c.draw_text_top(
         &hosts_txt,
         RectF::new(li.x, li.bottom() - 15.0, (li.w - 64.0).max(70.0), 14.0),
@@ -1272,18 +1268,29 @@ fn render_focus_guard_subtab(
         UiAction::OpenGuardSettings,
     );
 
-    // Kanan: Aksi [+ Blokir Domain (ketik langsung)], [Pasang Hosts], dan Pending 10 Menit / Hapus Domain Kustom
+    // Kanan: 2 tombol cepat [+ Domain] [+ Kata], [Pasang Hosts], dan Pending 10 Menit / Hapus Kustom
     draw_card(c, right, 14.0, p, false);
     let ri = right.inset(8.0);
+    let half_w = ((ri.w - 4.0) * 0.5).max(52.0);
     draw_colored_pill(
         c,
         hits,
-        RectF::new(ri.x, ri.y, ri.w, 20.0),
-        "+ Blokir Domain",
+        RectF::new(ri.x, ri.y, half_w, 20.0),
+        "+ Domain",
         None,
         p.accent_blue,
         Rgba::from_hex(0xFFFFFF, 1.0),
         UiAction::OpenInlineInput(InlineInputMode::GuardAddDomain),
+    );
+    draw_colored_pill(
+        c,
+        hits,
+        RectF::new(ri.x + half_w + 4.0, ri.y, ri.w - half_w - 4.0, 20.0),
+        "+ Kata",
+        None,
+        Rgba::from_hex(0xA78BFA, 1.0),
+        Rgba::from_hex(0xFFFFFF, 1.0),
+        UiAction::OpenInlineInput(InlineInputMode::GuardAddKeyword),
     );
     draw_colored_pill(
         c,
@@ -1309,6 +1316,17 @@ fn render_focus_guard_subtab(
             p.accent_red.with_alpha(0.24),
             p.accent_red,
             UiAction::GuardCancelPending,
+        );
+    } else if let Some(custom_kw) = state.guard.blocker.keywords.first() {
+        draw_colored_pill(
+            c,
+            hits,
+            RectF::new(ri.x, ri.bottom() - 20.0, ri.w, 20.0),
+            &format!("\"{}\" ×", truncate_label(custom_kw, 12)),
+            None,
+            Rgba::from_hex(0xA78BFA, 0.22),
+            Rgba::from_hex(0xA78BFA, 1.0),
+            UiAction::GuardRemoveCustomKeyword(0),
         );
     } else if let Some(custom_dom) = state.guard.blocker.domains.first() {
         draw_colored_pill(

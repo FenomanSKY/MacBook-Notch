@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Orkestrator scene notch + Windows Pro Suite + Headless WARP Visual QA Snapshot Suite (39 skenario x DPI 100%/150% = 78 PNG)
+// [Diubah oleh Gemini - 2026-12-11] Orkestrator scene notch + 5 Gaya UI Notif Minimalis & Filter Pengaturan + Headless WARP Visual QA Suite (45 skenario x DPI 100%/150% = 90 PNG)
 
 pub mod nook_home;
 pub mod notch_idle;
@@ -26,7 +26,7 @@ use notch_core::interaction::DragDodgePhase;
 use notch_core::layout::RectF;
 use notch_core::navigation::{InlineInputMode, InlineInputState, ShellState};
 use notch_core::settings::{
-    NavBarStyle, NotchPage, NotchShape, Settings, SurfaceMaterial, ThemeMode,
+    NavBarStyle, NotchPage, NotchShape, NotifUiStyle, Settings, SurfaceMaterial, ThemeMode,
 };
 use notch_core::theme::ThemePalette;
 use std::path::Path;
@@ -139,23 +139,32 @@ pub fn render_all_qa_snapshots(out_dir: &Path) -> Result<Vec<SnapshotReport>> {
             });
         }
 
-        // Settings window (800x540 dip) — Tampilan + Guard Anti-Porn + Launcher Pin + Pro 3 Sub-Tab
-        let settings_variants: [(&str, usize, usize, usize); 6] = [
-            ("13-settings-window", 1, 0, 0),
-            ("31-settings-guard-antiporn", 3, 0, 0),
-            ("32-settings-launcher-pins", 4, 1, 0),
-            ("33-settings-pro-dock", 5, 0, 0),
-            ("34-settings-pro-widgets", 5, 0, 1),
-            ("35-settings-pro-wallpaper", 5, 0, 2),
+        // Settings window (800x540 dip) — Umum (Interaksi + Notif 5 Gaya) + Tampilan + Guard (Domain & Kata Kunci) + Launcher + Pro 3 Sub-Tab
+        let settings_variants: [(&str, usize, usize, usize, usize, usize); 8] = [
+            ("13-settings-window", 1, 0, 0, 0, 0),
+            ("31-settings-guard-antiporn", 3, 0, 0, 0, 0),
+            ("32-settings-launcher-pins", 4, 0, 1, 0, 0),
+            ("33-settings-pro-dock", 5, 0, 0, 0, 0),
+            ("34-settings-pro-widgets", 5, 0, 0, 1, 0),
+            ("35-settings-pro-wallpaper", 5, 0, 0, 2, 0),
+            ("45-settings-notif-styles", 0, 1, 0, 0, 0),
+            ("48-settings-guard-keywords", 3, 0, 0, 0, 1),
         ];
-        for (sname, tab, util_sub, pro_sub) in settings_variants {
+        for (sname, tab, gen_sub, util_sub, pro_sub, guard_tab) in settings_variants {
             let (cw, ch) = (800.0_f32, 540.0_f32);
             let (w_px, h_px) = ((cw * scale).round() as u32, (ch * scale).round() as u32);
             let surface = OffscreenSurface::new(&dev, w_px, h_px, dpi)?;
             let mut state = ShellState::new(Settings::default());
             state.settings_tab = tab;
+            state.settings_general_subtab = gen_sub;
             state.settings_utilities_subtab = util_sub;
             state.settings_pro_subtab = pro_sub;
+            state.guard_list_filter = guard_tab;
+            if guard_tab == 1 {
+                let _ = state.guard.add_keyword("judol");
+                let _ = state.guard.add_keyword("slot gacor");
+                let _ = state.guard.add_keyword("shorts");
+            }
             state.settings.toggle_desktop_widget_kind(DesktopWidgetKind::Clock);
             state.settings.toggle_desktop_widget_kind(DesktopWidgetKind::Music);
             state.settings.toggle_desktop_widget_kind(DesktopWidgetKind::Water);
@@ -648,6 +657,108 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     s36.expand_spring.snap(1.0);
     out.push(("36-page-tools-launcher", s36, 540.0, 230.0));
 
+    // 40: Gaya UI Notif 1 — InlineMinimal ("Menyatu") · ThinNotch · Waktu Salat Maghrib
+    let mut s40 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        notif_ui_style: NotifUiStyle::InlineMinimal,
+        ..Settings::default()
+    });
+    s40.music_playing = false;
+    s40.companion.trigger_prayer_reminder(
+        notch_core::prayer::PrayerName::Maghrib,
+        17 * 60 + 58,
+        None,
+        notch_core::settings::Language::Id,
+        true,
+    );
+    s40.companion.speech_spring.snap(1.0);
+    s40.companion.speech_reveal = 1.0;
+    out.push(("40-notif-style-1-inline", s40, 440.0, 64.0));
+
+    // 41: Gaya UI Notif 2 — SideWing ("Sayap") · ThinNotch utuh + sayap kanan "Hi! Malam"
+    let mut s41 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        notif_ui_style: NotifUiStyle::SideWing,
+        ..Settings::default()
+    });
+    s41.music_playing = false;
+    s41.mic_active = false;
+    s41.companion.trigger_greeting(
+        chrono::NaiveTime::from_hms_opt(19, 46, 0).unwrap(),
+        notch_core::settings::Language::Id,
+    );
+    s41.companion.speech_spring.snap(1.0);
+    s41.companion.speech_reveal = 1.0;
+    out.push(("41-notif-style-2-wing", s41, 560.0, 64.0));
+
+    // 42: Gaya UI Notif 3 — MicroWhisper ("Mikro") · ThinNotch · Kondisi Mengetik
+    let mut s42 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        notif_ui_style: NotifUiStyle::MicroWhisper,
+        ..Settings::default()
+    });
+    s42.music_playing = false;
+    s42.companion.trigger_typing_care(notch_core::settings::Language::Id);
+    s42.companion.speech_spring.snap(1.0);
+    s42.companion.speech_reveal = 1.0;
+    out.push(("42-notif-style-3-micro", s42, 420.0, 64.0));
+
+    // 43: Gaya UI Notif 4 — SplitPill ("Terpisah") · ThinNotch · Kondisi Musik | Jam asli tetap tampil
+    let mut s43 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        notif_ui_style: NotifUiStyle::SplitPill,
+        ..Settings::default()
+    });
+    s43.companion.trigger_music_whisper("Langit di Balik Jendela");
+    s43.companion.speech_spring.snap(1.0);
+    s43.companion.speech_reveal = 1.0;
+    out.push(("43-notif-style-4-split", s43, 460.0, 64.0));
+
+    // 44: Gaya UI Notif 5 — PulseDot ("Titik") · ThinNotch · Waktu Salat ultra-minimalis
+    let mut s44 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        notif_ui_style: NotifUiStyle::PulseDot,
+        ..Settings::default()
+    });
+    s44.music_playing = false;
+    s44.companion.trigger_prayer_reminder(
+        notch_core::prayer::PrayerName::Maghrib,
+        17 * 60 + 58,
+        None,
+        notch_core::settings::Language::Id,
+        true,
+    );
+    s44.companion.speech_spring.snap(1.0);
+    s44.companion.speech_reveal = 1.0;
+    out.push(("44-notif-style-5-dot", s44, 440.0, 64.0));
+
+    // 46: Living Idle — Ekspresi Wink & Napas Rim OLED Cyan saat Scrolling Santai
+    let mut s46 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        ..Settings::default()
+    });
+    s46.music_playing = false;
+    s46.mic_active = false;
+    s46.companion.activity = notch_core::companion::ActivityContext::Scrolling;
+    s46.companion.expression = notch_core::companion::EyeExpression::Wink;
+    s46.companion.breath_phase = 1.4;
+    s46.companion.gaze_x = 0.8;
+    out.push(("46-living-idle-wink-scroll", s46, 360.0, 60.0));
+
+    // 47: Living Idle — Mengantuk (Sleepy + partikel z lembut melayang) saat lama diam
+    let mut s47 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        ..Settings::default()
+    });
+    s47.music_playing = false;
+    s47.mic_active = false;
+    s47.companion.activity = notch_core::companion::ActivityContext::IdleAway;
+    s47.companion.expression = notch_core::companion::EyeExpression::Sleepy;
+    s47.companion.drowsy_level = 0.85;
+    s47.companion.sleep_z_phase = 0.48;
+    s47.companion.breath_phase = 1.5;
+    out.push(("47-living-idle-sleepy-z", s47, 360.0, 60.0));
+
     out
 }
 
@@ -659,7 +770,7 @@ mod tests {
     fn headless_warp_renders_all_14_scenarios_with_zero_overlap_and_clean_alpha() {
         let dir = std::env::temp_dir().join("macbook_notch_v2_warp_qa");
         let reports = render_all_qa_snapshots(&dir).expect("WARP QA snapshot suite");
-        assert_eq!(reports.len(), 78, "39 scenarios x 2 DPI (100% & 150%)");
+        assert_eq!(reports.len(), 96, "48 scenarios x 2 DPI (100% & 150%)");
 
         for rep in &reports {
             assert!(

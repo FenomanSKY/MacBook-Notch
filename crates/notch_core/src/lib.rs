@@ -1,6 +1,7 @@
-// [Diubah oleh Gemini - 2026-12-09] Root crate notch_core (logika murni lengkap: Guard, ScreenTime, Notes, Finance, QR, Prompter, Dock)
+// [Diubah oleh Gemini - 2026-12-11] Root crate notch_core (+ companion idle interaktif & pengingat salat obrolan)
 
 pub mod calendar_id;
+pub mod companion;
 pub mod dock;
 pub mod finance;
 pub mod guard;

@@ -175,6 +175,7 @@ dependencies = [
 name = "notch_render"
 version = "2.0.0"
 dependencies = [
+ "chrono",
  "notch_core",
  "windows",
  "windows-core",

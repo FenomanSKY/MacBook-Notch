@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Root crate notch_sensors: seluruh sensor Windows native, Focus Guard, Utilitas Aya, LAN Transfer, & Windows Pro Suite
+// [Diubah oleh Gemini - 2026-12-11] Tambah SensorCommand::PlayLocalWav untuk pemutar adzan lokal saat pengingat salat obrolan
 
 pub mod audio_synth;
 pub mod audio_win;
@@ -58,6 +58,7 @@ pub enum SensorCommand {
     SetHideWindowsBanners(bool),
     SetAmbientSound(AmbientSoundKind),
     PlayTone(TonePreset),
+    PlayLocalWav(PathBuf),
     CompressShelfZip(Vec<PathBuf>),
     ConvertShelfFirst(PathBuf),
     RunScreenSnipOcr,

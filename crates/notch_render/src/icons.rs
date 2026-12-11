@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-08] Katalog ikon vektor tajam Direct2D bergaya Aya Notch (0 PNG blur, tajam di segala DPI)
+// [Diubah oleh Gemini - 2026-12-11] Katalog ikon vektor tajam Direct2D (+ Mosque, Wave, Eye untuk Idle Companion & Pengingat Salat)
 
 use crate::canvas::Canvas;
 use notch_core::layout::RectF;
@@ -39,6 +39,9 @@ pub enum IconKind {
     Speaker,
     Heart,
     Spark,
+    Mosque,
+    Wave,
+    Eye,
 }
 
 /// Menggambar ikon vektor minimalis tajam di pusat `rect`.
@@ -242,6 +245,51 @@ pub fn draw_icon(c: &Canvas<'_>, kind: IconKind, rect: RectF, color: Rgba) {
             c.draw_line(cx - s * 0.64, cy, cx - s * 0.20, cy - s * 0.20, sw * 0.95, color);
             c.draw_line(cx - s * 0.20, cy - s * 0.20, cx, cy - s * 0.64, sw * 0.95, color);
             c.fill_circle(cx, cy, s * 0.16, color);
+        }
+        IconKind::Mosque => {
+            // Siluet kubah masjid + bulan sabit puncak + dua menara tipis samping + pintu lengkung
+            c.fill_circle(cx, cy - s * 0.04, s * 0.44, color);
+            c.fill_rounded_rect(
+                RectF::new(cx - s * 0.56, cy + s * 0.02, s * 1.12, s * 0.58),
+                s * 0.12,
+                color,
+            );
+            // Menara kiri & kanan tipis
+            c.fill_rounded_rect(
+                RectF::new(cx - s * 0.72, cy - s * 0.28, s * 0.16, s * 0.88),
+                s * 0.07,
+                color.with_alpha(0.88),
+            );
+            c.fill_rounded_rect(
+                RectF::new(cx + s * 0.56, cy - s * 0.28, s * 0.16, s * 0.88),
+                s * 0.07,
+                color.with_alpha(0.88),
+            );
+            // Bulan sabit mikro di puncak kubah
+            c.draw_crescent(cx, cy - s * 0.66, (s * 0.22).max(2.0), color);
+            // Pintu gelap kontras di tengah dasar
+            c.fill_rounded_rect(
+                RectF::new(cx - s * 0.16, cy + s * 0.22, s * 0.32, s * 0.38),
+                s * 0.14,
+                Rgba::from_hex(0x06080C, 0.88),
+            );
+        }
+        IconKind::Wave => {
+            // Gelembung obrolan ramah + senyum mikro untuk sapaan "Hi!"
+            let bubble = RectF::new(cx - s * 0.66, cy - s * 0.52, s * 1.32, s * 0.94);
+            c.stroke_rounded_rect(bubble, s * 0.42, sw, color);
+            c.draw_line(cx - s * 0.26, cy + s * 0.40, cx - s * 0.48, cy + s * 0.66, sw, color);
+            c.fill_circle(cx - s * 0.24, cy - s * 0.10, (s * 0.12).max(1.2), color);
+            c.fill_circle(cx + s * 0.24, cy - s * 0.10, (s * 0.12).max(1.2), color);
+            c.draw_line(cx - s * 0.18, cy + s * 0.14, cx, cy + s * 0.22, sw * 0.85, color);
+            c.draw_line(cx, cy + s * 0.22, cx + s * 0.18, cy + s * 0.14, sw * 0.85, color);
+        }
+        IconKind::Eye => {
+            // Kontur mata relaks 20-20-20
+            let outer = RectF::new(cx - s * 0.72, cy - s * 0.38, s * 1.44, s * 0.76);
+            c.stroke_rounded_rect(outer, s * 0.38, sw, color);
+            c.fill_circle(cx, cy, (s * 0.24).max(1.8), color);
+            c.fill_circle(cx - s * 0.08, cy - s * 0.08, (s * 0.08).max(0.8), Rgba::from_hex(0xFFFFFF, 0.9));
         }
     }
 }

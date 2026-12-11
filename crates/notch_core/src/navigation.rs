@@ -1,8 +1,9 @@
-// [Diubah oleh Gemini - 2026-12-10] State machine lengkap 8 halaman + Anti-Porn 18+ + Launcher Kustom + Auto-Close Mouse + Drop Mode Bar + Windows Pro Suite
+// [Diubah oleh Gemini - 2026-12-11] Perbaikan Drag-Aside (blokir false expand saat Holding/Returning) + Idle Companion Interaktif & Pengingat Salat Obrolan
 
 use crate::calendar_id::{
     default_ics_path, format_next_holiday, load_local_ics, CalendarEvent, ClipboardVault, FileShelf,
 };
+use crate::companion::{CompanionState, CompanionTickCtx};
 use crate::dock::{
     BgraBitmap, BrowserProfileBadge, DesktopWidgetKind, DisplayProjectionMode, DockAppItem,
     DockStackKind, DownloadStackEntry, RecycleBinStats,
@@ -10,7 +11,8 @@ use crate::dock::{
 use crate::finance::{FinanceLedger, TxKind};
 use std::sync::Arc;
 use crate::guard::{
-    blocker_delay_ms, now_ms, pick_daily_quote, DailyQuote, GuardAlert, GuardDoc, StrictMode,
+    blocker_delay_ms, now_ms, pick_daily_quote, validate_domain, DailyQuote, GuardAlert, GuardDoc,
+    GuardEntryKind, StrictMode,
 };
 use crate::i18n::{page_label, t, TextKey};
 use crate::interaction::{DragDodgeController, ReleaseOutcome};
@@ -24,7 +26,8 @@ use crate::prompter::PrompterState;
 use crate::qr::{encode_qr, QrMatrix};
 use crate::screentime::ScreenTimeDay;
 use crate::settings::{
-    Language, NavBarStyle, NotchPage, NotchShape, Settings, SurfaceMaterial, ThemeMode,
+    Language, NavBarStyle, NotchPage, NotchShape, NotifUiStyle, Settings, SurfaceMaterial,
+    ThemeMode,
 };
 use crate::wellness::WellnessState;
 use chrono::{DateTime, Local, NaiveDate, NaiveTime, Timelike};
@@ -55,6 +58,7 @@ pub enum SettingsInlineFocus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InlineInputMode {
     GuardAddDomain,
+    GuardAddKeyword,
     NoteAddTask,
     FinanceAddEntry,
     AiAskPrompt,
@@ -65,6 +69,7 @@ impl InlineInputMode {
     pub fn title(self) -> &'static str {
         match self {
             Self::GuardAddDomain => "Blokir Domain Baru",
+            Self::GuardAddKeyword => "Blokir Kata Kunci Baru",
             Self::NoteAddTask => "Tambah Tugas / Catatan",
             Self::FinanceAddEntry => "Catat Keuangan (-/+ nominal)",
             Self::AiAskPrompt => "Tanya Asisten AI (BYOK)",
@@ -75,6 +80,7 @@ impl InlineInputMode {
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::GuardAddDomain => "Contoh: reddit.com lalu Enter...",
+            Self::GuardAddKeyword => "Contoh: judol, slot gacor, shorts lalu Enter...",
             Self::NoteAddTask => "Ketik tugas hari ini lalu Enter...",
             Self::FinanceAddEntry => "Contoh: -25000 kopi atau +150000 proyek",
             Self::AiAskPrompt => "Ketik pertanyaan / teks lalu Enter...",
@@ -305,6 +311,7 @@ pub enum UiAction {
     CancelInlineInput,
     SubmitInlineInput,
     GuardRemoveCustomDomain(usize),
+    GuardRemoveCustomKeyword(usize),
     AiCycleMode,
     AiToggleModel,
     ToggleTopBar,
@@ -356,6 +363,20 @@ pub enum UiAction {
     ToggleWallpaperGrain,
     CycleWallpaperRotate,
     ToggleCapsLockHud,
+    // --- Idle Companion Interaktif, 5 Gaya UI Notif & Filter Kondisi Lapangan ---
+    SettingsGeneralSubTab(usize),
+    SetNotifUiStyle(NotifUiStyle),
+    ToggleIdleCompanion,
+    TogglePrayerReminder,
+    ToggleNotifGreeting,
+    ToggleNotifTypingCare,
+    ToggleNotifMusic,
+    ToggleNotifWellnessBattery,
+    CompanionTestGreeting,
+    CompanionTestPrayerReminder,
+    CompanionTestTypingCare,
+    CompanionTestMusic,
+    CompanionTestWater,
     QuitApp,
 }
 
@@ -482,6 +503,7 @@ pub struct ShellState {
     pub guard_search_query: String,
     pub settings_guard_input: String,
     pub settings_input_focus: Option<SettingsInlineFocus>,
+    pub settings_general_subtab: usize,
     pub settings_utilities_subtab: usize,
     pub settings_launcher_page: usize,
     pub settings_pro_subtab: usize,
@@ -497,6 +519,7 @@ pub struct ShellState {
     pub caps_lock_on: bool,
     pub caps_lock_hud_ticks: u8,
     pub drop_tray_armed: bool,
+    pub companion: CompanionState,
 }
 
 impl ShellState {
@@ -663,6 +686,7 @@ impl ShellState {
             guard_search_query: String::new(),
             settings_guard_input: String::new(),
             settings_input_focus: None,
+            settings_general_subtab: 0,
             settings_utilities_subtab: 0,
             settings_launcher_page: 0,
             settings_pro_subtab: 0,
@@ -695,6 +719,7 @@ impl ShellState {
             caps_lock_on: false,
             caps_lock_hud_ticks: 0,
             drop_tray_armed: false,
+            companion: CompanionState::default(),
         }
     }
 
@@ -713,6 +738,13 @@ impl ShellState {
         let next_prayer = prayer_schedule.format_next(now.time());
         let active_page = settings.last_page;
         let streak_days = wellness.streak_days;
+        let companion = CompanionState::new(
+            settings.show_startup_greeting
+                && settings.show_idle_blink
+                && settings.notif_greeting_enabled,
+            now.time(),
+            settings.language,
+        );
         Self {
             settings,
             expanded: false,
@@ -823,6 +855,7 @@ impl ShellState {
             guard_search_query: String::new(),
             settings_guard_input: String::new(),
             settings_input_focus: None,
+            settings_general_subtab: 0,
             settings_utilities_subtab: 0,
             settings_launcher_page: 0,
             settings_pro_subtab: 0,
@@ -838,6 +871,7 @@ impl ShellState {
             caps_lock_on: false,
             caps_lock_hud_ticks: 0,
             drop_tray_armed: false,
+            companion,
         }
     }
 
@@ -861,6 +895,48 @@ impl ShellState {
         self.next_prayer = new_prayer;
         self.streak_days = self.wellness.streak_days;
         changed
+    }
+
+    /// Evaluasi 1-detik untuk Idle Companion sadar 5 kondisi lapangan & 5 filter notif.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_companion_second(
+        &mut self,
+        date: NaiveDate,
+        time: NaiveTime,
+        user_idle_secs: u32,
+        input_active_this_sec: bool,
+        pomodoro_focus_just_completed: bool,
+        eye20_just_triggered: bool,
+    ) -> bool {
+        let ctx = CompanionTickCtx {
+            date,
+            time,
+            schedule: self.prayer_schedule,
+            language: self.settings.language,
+            expanded: self.expanded,
+            dragging_or_holding: !self.drag.can_expand_menu(),
+            music_playing: self.music_playing,
+            music_title: &self.music_title,
+            cam_active: self.cam_active,
+            mic_active: self.mic_active,
+            user_idle_secs,
+            input_active_this_sec,
+            quiet_mode: self.quiet_mode,
+            idle_anim_enabled: self.settings.show_idle_blink,
+            prayer_reminder_enabled: self.settings.prayer_reminder_enabled,
+            notif_greeting_enabled: self.settings.notif_greeting_enabled,
+            notif_typing_care_enabled: self.settings.notif_typing_care_enabled,
+            notif_music_enabled: self.settings.notif_music_enabled,
+            notif_wellness_battery_enabled: self.settings.notif_wellness_battery_enabled,
+            battery_pct: self.battery_pct,
+            battery_charging: self.battery_charging,
+            water_pct: self.wellness.water_pct(),
+            eye20_just_triggered,
+            pomodoro_focus_just_completed,
+        };
+        let woke = self.companion.tick_second(ctx);
+        self.blink_phase = 1.0 - self.companion.blink_openness;
+        woke
     }
 
     pub fn set_expanded(&mut self, open: bool) {
@@ -911,17 +987,28 @@ impl ShellState {
         }
     }
 
-    /// Membuka Rak File (Drop Tray) secara otomatis saat pengguna menyeret file dari Explorer
-    /// mendekati tepi atas layar meskipun notch sedang dalam mode bar tipis / garis bloom.
+    /// Membuka Rak File (Drop Tray) secara otomatis saat pengguna menyeret file OLE (`CF_HDROP`)
+    /// menyentuh kapsul/bar/garis notch. Dilarang memotong Drag-Aside (`Dragging`/`Holding`/`Returning`).
     pub fn on_external_file_drag_approach(&mut self) -> bool {
-        if self.expanded || self.drag.is_pressing_or_dragging() {
+        if self.expanded || !self.drag.can_expand_menu() {
             return false;
         }
-        self.drag.reset_home();
         self.active_page = NotchPage::Files;
         self.files_sub_tab = 0;
         self.drop_tray_armed = true;
         self.set_expanded(true);
+        true
+    }
+
+    /// Menutup kembali Rak File jika seretan file OLE dibatalkan keluar dari area notch.
+    pub fn on_external_file_drag_leave(&mut self) -> bool {
+        if !self.drop_tray_armed {
+            return false;
+        }
+        self.drop_tray_armed = false;
+        if self.expanded && !self.settings.pinned {
+            self.set_expanded(false);
+        }
         true
     }
 
@@ -986,6 +1073,10 @@ impl ShellState {
     pub fn on_idle_pointer_up(&mut self) -> ReleaseOutcome {
         let outcome = self.drag.pointer_up(self.settings.drag_return_delay_ms);
         if outcome == ReleaseOutcome::CleanClick {
+            if let Some(target_page) = self.companion.dismiss_speech() {
+                self.active_page = target_page;
+                self.settings.last_page = target_page;
+            }
             self.set_expanded(!self.expanded);
         }
         outcome
@@ -1377,6 +1468,14 @@ impl ShellState {
                 }
                 false
             }
+            UiAction::GuardRemoveCustomKeyword(idx) => {
+                if let Some(kw) = self.guard.blocker.keywords.get(idx).cloned() {
+                    self.guard
+                        .request_remove_keyword(&kw, now_ms(), blocker_delay_ms());
+                    self.status_toast = Some(format!("Hapus kata \"{kw}\" masuk jeda 10 menit"));
+                }
+                false
+            }
             UiAction::AiCycleMode => {
                 self.settings.ai_mode = self.settings.ai_mode.next();
                 self.status_toast = Some(format!("Mode AI: {}", self.settings.ai_mode.label_id()));
@@ -1424,7 +1523,7 @@ impl ShellState {
                 false
             }
             UiAction::GuardListFilter(tab) => {
-                self.guard_list_filter = tab.min(2);
+                self.guard_list_filter = tab.min(3);
                 self.guard_list_page = 0;
                 false
             }
@@ -1448,9 +1547,28 @@ impl ShellState {
                 let abs = self.guard_list_page * 6 + row_idx;
                 if let Some(row) = rows.get(abs) {
                     if row.is_custom {
-                        self.guard
-                            .request_remove_domain(&row.domain, now_ms(), blocker_delay_ms());
-                        self.status_toast = Some(format!("Hapus {} masuk jeda 10 menit", row.domain));
+                        match row.kind {
+                            GuardEntryKind::Domain => {
+                                self.guard.request_remove_domain(
+                                    &row.domain,
+                                    now_ms(),
+                                    blocker_delay_ms(),
+                                );
+                                self.status_toast =
+                                    Some(format!("Hapus {} masuk jeda 10 menit", row.domain));
+                            }
+                            GuardEntryKind::Keyword => {
+                                self.guard.request_remove_keyword(
+                                    &row.domain,
+                                    now_ms(),
+                                    blocker_delay_ms(),
+                                );
+                                self.status_toast = Some(format!(
+                                    "Hapus kata \"{}\" masuk jeda 10 menit",
+                                    row.domain
+                                ));
+                            }
+                        }
                     } else {
                         self.status_toast =
                             Some("Daftar Anti-Porn 18+ hanya dapat diatur lewat saklar Anti-Porn".into());
@@ -1469,15 +1587,33 @@ impl ShellState {
             UiAction::SettingsSubmitGuardAdd => {
                 let raw = self.settings_guard_input.trim().to_string();
                 if !raw.is_empty() {
-                    match self.guard.add_domain(&raw) {
-                        Ok(clean) => {
-                            self.settings_guard_input.clear();
-                            self.guard_list_filter = 0;
-                            self.guard_list_page = 0;
-                            self.status_toast = Some(format!("Domain diblokir: {clean}"));
+                    // Tab Kata Kunci (1) selalu menambah kata kunci; tab lain deteksi cerdas:
+                    // format domain valid -> Domain, selain itu (kata/frasa) -> Kata Kunci!
+                    let force_keyword = self.guard_list_filter == 1;
+                    if !force_keyword && validate_domain(&raw).is_ok() {
+                        match self.guard.add_domain(&raw) {
+                            Ok(clean) => {
+                                self.settings_guard_input.clear();
+                                self.guard_list_filter = 0;
+                                self.guard_list_page = 0;
+                                self.status_toast = Some(format!("Domain diblokir: {clean}"));
+                            }
+                            Err(e) => {
+                                self.status_toast = Some(e);
+                            }
                         }
-                        Err(e) => {
-                            self.status_toast = Some(e);
+                    } else {
+                        match self.guard.add_keyword(&raw) {
+                            Ok(clean) => {
+                                self.settings_guard_input.clear();
+                                self.guard_list_filter = 1;
+                                self.guard_list_page = 0;
+                                self.status_toast =
+                                    Some(format!("Kata kunci diblokir: \"{clean}\""));
+                            }
+                            Err(e) => {
+                                self.status_toast = Some(e);
+                            }
                         }
                     }
                 }
@@ -1486,7 +1622,7 @@ impl ShellState {
             UiAction::OpenGuardSettings => {
                 self.settings_open = true;
                 self.settings_tab = 3;
-                self.guard_list_filter = 2;
+                self.guard_list_filter = 3;
                 self.guard_list_page = 0;
                 false
             }
@@ -1647,6 +1783,131 @@ impl ShellState {
                 self.settings.caps_lock_hud_enabled = !self.settings.caps_lock_hud_enabled;
                 true
             }
+            UiAction::SettingsGeneralSubTab(sub) => {
+                self.settings_general_subtab = sub.min(1);
+                false
+            }
+            UiAction::SetNotifUiStyle(style) => {
+                self.settings.notif_ui_style = style;
+                self.status_toast = Some(format!(
+                    "Gaya notif: {} — {}",
+                    style.label_id(),
+                    style.desc_id()
+                ));
+                true
+            }
+            UiAction::ToggleIdleCompanion => {
+                self.settings.show_idle_blink = !self.settings.show_idle_blink;
+                if !self.settings.show_idle_blink {
+                    self.companion.dismiss_speech();
+                } else if self.settings.notif_greeting_enabled {
+                    self.companion
+                        .trigger_greeting(Local::now().time(), self.settings.language);
+                }
+                true
+            }
+            UiAction::TogglePrayerReminder => {
+                self.settings.prayer_reminder_enabled = !self.settings.prayer_reminder_enabled;
+                self.status_toast = Some(if self.settings.prayer_reminder_enabled {
+                    "Notif waktu salat diaktifkan".to_string()
+                } else {
+                    "Notif waktu salat dimatikan".to_string()
+                });
+                true
+            }
+            UiAction::ToggleNotifGreeting => {
+                self.settings.notif_greeting_enabled = !self.settings.notif_greeting_enabled;
+                self.status_toast = Some(if self.settings.notif_greeting_enabled {
+                    "Sapaan idle 'Hi!' diaktifkan".to_string()
+                } else {
+                    "Sapaan idle 'Hi!' dimatikan".to_string()
+                });
+                true
+            }
+            UiAction::ToggleNotifTypingCare => {
+                self.settings.notif_typing_care_enabled = !self.settings.notif_typing_care_enabled;
+                self.status_toast = Some(if self.settings.notif_typing_care_enabled {
+                    "Pengingat fokus ketik & mata 20-20-20 aktif".to_string()
+                } else {
+                    "Pengingat fokus ketik & mata dimatikan".to_string()
+                });
+                true
+            }
+            UiAction::ToggleNotifMusic => {
+                self.settings.notif_music_enabled = !self.settings.notif_music_enabled;
+                self.status_toast = Some(if self.settings.notif_music_enabled {
+                    "Notif bisikan ganti lagu aktif".to_string()
+                } else {
+                    "Notif ganti lagu dimatikan".to_string()
+                });
+                true
+            }
+            UiAction::ToggleNotifWellnessBattery => {
+                self.settings.notif_wellness_battery_enabled =
+                    !self.settings.notif_wellness_battery_enabled;
+                self.status_toast = Some(if self.settings.notif_wellness_battery_enabled {
+                    "Pengingat minum air & baterai lemah aktif".to_string()
+                } else {
+                    "Pengingat minum air & baterai dimatikan".to_string()
+                });
+                true
+            }
+            UiAction::CompanionTestGreeting => {
+                self.settings.pinned = false;
+                self.set_expanded(false);
+                self.drag.reset_home();
+                self.companion
+                    .trigger_greeting(Local::now().time(), self.settings.language);
+                self.status_toast = Some("Pratinjau sapaan 'Hi!' aktif di notch".to_string());
+                false
+            }
+            UiAction::CompanionTestPrayerReminder => {
+                self.settings.pinned = false;
+                self.set_expanded(false);
+                self.drag.reset_home();
+                let (name, target_min, _) = self.prayer_schedule.next_after(Local::now().time());
+                self.companion.trigger_prayer_reminder(
+                    name,
+                    target_min,
+                    None,
+                    self.settings.language,
+                    self.quiet_mode,
+                );
+                self.status_toast = Some(format!(
+                    "Pratinjau notif salat {} tampil di notch",
+                    name.label()
+                ));
+                false
+            }
+            UiAction::CompanionTestTypingCare => {
+                self.settings.pinned = false;
+                self.set_expanded(false);
+                self.drag.reset_home();
+                self.companion.trigger_typing_care(self.settings.language);
+                self.status_toast = Some("Pratinjau notif kondisi mengetik aktif".to_string());
+                false
+            }
+            UiAction::CompanionTestMusic => {
+                self.settings.pinned = false;
+                self.set_expanded(false);
+                self.drag.reset_home();
+                let title = if self.music_playing && !self.music_title.is_empty() {
+                    self.music_title.clone()
+                } else {
+                    "Langit di Balik Jendela".to_string()
+                };
+                self.companion.trigger_music_whisper(&title);
+                self.status_toast = Some("Pratinjau notif musik aktif di notch".to_string());
+                false
+            }
+            UiAction::CompanionTestWater => {
+                self.settings.pinned = false;
+                self.set_expanded(false);
+                self.drag.reset_home();
+                self.companion.trigger_water_reminder(self.settings.language);
+                self.status_toast = Some("Pratinjau pengingat minum air aktif".to_string());
+                false
+            }
             UiAction::SubmitInlineInput
             | UiAction::DockCloseItem(_)
             | UiAction::DockMinimizeItem(_)
@@ -1723,7 +1984,9 @@ impl ShellState {
         );
         let drag_moving = self.drag.tick(dt_ms, self.settings.reduced_motion);
         let prompter_moving = self.prompter.tick(dt_ms);
-        exp_moving || drag_moving || prompter_moving
+        let comp_moving = self.companion.tick_frame(dt_ms, self.settings.reduced_motion);
+        self.blink_phase = 1.0 - self.companion.blink_openness;
+        exp_moving || drag_moving || prompter_moving || comp_moving
     }
 
     /// Membangun daftar perintah Command Palette (`Ctrl+K`) tersaring dengan fuzzy match ringan.
@@ -1782,6 +2045,12 @@ impl ShellState {
             title: "Focus Guard · Pemblokir Situs".to_string(),
             subtitle: format!("Ketat: {}", self.guard.blocker.strict_mode.label_id()),
             action: UiAction::GuardCycleStrictMode,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Focus Guard · Blokir Kata Kunci Baru".to_string(),
+            subtitle: "Blokir kata/frasa di judul tab & pencarian browser".to_string(),
+            action: UiAction::OpenInlineInput(InlineInputMode::GuardAddKeyword),
             shortcut: "",
         });
         items.push(PaletteCommand {
@@ -1866,6 +2135,18 @@ impl ShellState {
             title: "Rekam Memo Suara Offline (.WAV)".to_string(),
             subtitle: "Perekam mikrofon lokal tanpa cloud".to_string(),
             action: UiAction::ToggleVoiceMemo,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Sapa Notch (Uji 'Hi!' & Mata Senyum)".to_string(),
+            subtitle: "Tampilkan obrolan sapaan interaktif di kapsul idle".to_string(),
+            action: UiAction::CompanionTestGreeting,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Uji Pengingat Waktu Salat (Obrolan & Masjid)".to_string(),
+            subtitle: "Pratinjau balon obrolan waktu salat & nada adzan".to_string(),
+            action: UiAction::CompanionTestPrayerReminder,
             shortcut: "",
         });
 
@@ -2123,6 +2404,47 @@ mod tests {
     }
 
     #[test]
+    fn external_drag_cannot_expand_or_reset_home_while_notch_is_dragged_aside_holding() {
+        let mut st = ShellState::new(Settings {
+            shape: NotchShape::ThinNotch,
+            click_to_open: true,
+            drag_aside_enabled: true,
+            drag_return_delay_ms: 2_000,
+            ..Settings::default()
+        });
+        let home = RectF::new(848.0, 4.0, 224.0, 24.0);
+        let work = RectF::new(0.0, 0.0, 1920.0, 1040.0);
+
+        // User menggeser notch ke samping kanan-bawah untuk mengklik tab browser di belakangnya
+        st.on_idle_pointer_down(960.0, 16.0);
+        assert!(st.on_idle_pointer_move(1220.0, 66.0, home, work));
+        assert_eq!(st.on_idle_pointer_up(), ReleaseOutcome::DragReleased);
+        let offset_before = st.drag.offset_xy();
+        assert!(offset_before.0 > 200.0, "Notch harus tergeser ke samping");
+
+        // Saat fase Holding: trigger external drag TIDAK BOLEH membuka menu atau menarik notch balik
+        assert!(
+            !st.on_external_file_drag_approach(),
+            "BUG: saat notch sedang digeser (Holding), tidak boleh memicu buka menu!"
+        );
+        assert!(!st.expanded, "Menu tidak boleh terbuka saat Holding");
+        assert_eq!(
+            st.drag.offset_xy(),
+            offset_before,
+            "Posisi geser notch tidak boleh di-reset paksa saat Holding"
+        );
+
+        // Masuk fase Returning -> juga tetap dilarang membuka menu
+        st.drag.tick(2_000, false);
+        assert!(!st.drag.can_expand_menu());
+        assert!(
+            !st.on_external_file_drag_approach(),
+            "BUG: saat notch sedang Returning, tidak boleh memicu buka menu!"
+        );
+        assert!(!st.expanded);
+    }
+
+    #[test]
     fn launcher_pin_customization_controls_visible_apps() {
         let mut st = ShellState::new(Settings::default());
         assert_eq!(st.visible_launcher_indices().len(), 6);
@@ -2132,5 +2454,55 @@ mod tests {
         assert_eq!(vis, vec![3, 1]);
         assert!(st.is_launcher_app_pinned(3));
         assert!(!st.is_launcher_app_pinned(0));
+    }
+
+    #[test]
+    fn clicking_idle_notch_during_prayer_speech_opens_worship_page_directly() {
+        let mut st = ShellState::new(Settings {
+            last_page: NotchPage::Home,
+            ..Settings::default()
+        });
+        st.active_page = NotchPage::Home;
+        st.dispatch(UiAction::CompanionTestPrayerReminder);
+        assert!(!st.expanded);
+        assert!(st.companion.speech.is_some());
+
+        st.on_idle_pointer_down(960.0, 18.0);
+        assert_eq!(st.on_idle_pointer_up(), ReleaseOutcome::CleanClick);
+        assert!(st.expanded);
+        assert_eq!(
+            st.active_page,
+            NotchPage::Worship,
+            "Klik kapsul saat pengingat salat harus langsung membuka halaman Jadwal Salat"
+        );
+        assert!(st.companion.speech.is_none());
+    }
+
+    #[test]
+    fn settings_guard_add_smartly_routes_domains_and_custom_keywords() {
+        let mut st = ShellState::new(Settings::default());
+        st.guard = GuardDoc::new(10_000, "2026-12-11");
+
+        // Input berformat domain -> masuk daftar Domain Kustom (tab 0)
+        st.settings_guard_input = "reddit.com".to_string();
+        st.dispatch(UiAction::SettingsSubmitGuardAdd);
+        assert_eq!(st.guard_list_filter, 0);
+        assert!(st.guard.blocker.domains.contains(&"reddit.com".to_string()));
+
+        // Input kata/frasa tanpa TLD -> otomatis masuk Kata Kunci (tab 1)
+        st.settings_guard_input = "slot gacor".to_string();
+        st.dispatch(UiAction::SettingsSubmitGuardAdd);
+        assert_eq!(st.guard_list_filter, 1);
+        assert!(st.guard.blocker.keywords.contains(&"slot gacor".to_string()));
+
+        // Menghapus baris kata kunci kustom masuk cooldown 10 menit
+        st.dispatch(UiAction::GuardRemoveVisibleRow(0));
+        assert!(st
+            .guard
+            .blocker
+            .pending
+            .iter()
+            .any(|p| p.op == crate::guard::PendingOp::RemoveKeyword
+                && p.value.as_deref() == Some("slot gacor")));
     }
 }

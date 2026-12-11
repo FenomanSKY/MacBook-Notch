@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Focus Guard 3-Tingkat + Anti-Porn 18+ (Global & Indonesia) + daftar domain terlihat di Settings & Anti-PMO Streak 15 lencana (100% pure Rust)
+// [Diubah oleh Gemini - 2026-12-11] Focus Guard 3-Tingkat + Anti-Porn 18+ (Global & Indonesia) + Blokir Kata Kunci Kustom (judul tab & query pencarian) + daftar terlihat 4-tab di Settings & Anti-PMO Streak 15 lencana (100% pure Rust)
 
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -320,12 +320,37 @@ pub fn default_domains() -> Vec<String> {
     unique.into_iter().collect()
 }
 
-/// Satu baris domain terblokir untuk tampilan tabel & pencarian di Pengaturan → Fokus & Guard.
+/// Jenis entri yang ditampilkan di daftar blokir Focus Guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GuardEntryKind {
+    Domain,
+    Keyword,
+}
+
+/// Satu baris domain atau kata kunci terblokir untuk tampilan tabel & pencarian di Pengaturan → Fokus & Guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockedDomainRow {
     pub domain: String,
+    pub kind: GuardEntryKind,
     pub is_custom: bool,
     pub pending_remove: bool,
+}
+
+/// Validasi kata kunci kustom untuk pemblokiran judul tab & query pencarian browser.
+/// Menggunakan normalisasi yang sama persis dengan mesin `match_keyword` (huruf kecil, spasi tunggal).
+pub fn validate_keyword(raw: &str) -> Result<String, String> {
+    let clean = normalize_for_keyword(raw);
+    if clean.is_empty() {
+        return Err("Kata kunci tidak boleh kosong".to_string());
+    }
+    let alnum_count = clean.chars().filter(|c| c.is_alphanumeric()).count();
+    if alnum_count < 2 {
+        return Err("Kata kunci minimal 2 huruf/angka".to_string());
+    }
+    if clean.chars().count() > 64 {
+        return Err("Kata kunci maksimal 64 karakter".to_string());
+    }
+    Ok(clean)
 }
 
 pub fn default_keywords() -> Vec<String> {
@@ -595,15 +620,19 @@ impl GuardDoc {
     }
 
     pub fn effective_keywords(&self) -> Vec<String> {
+        if !self.blocker.enabled {
+            return Vec::new();
+        }
         let mut out = if self.blocker.default_list {
             default_keywords()
         } else {
             Vec::new()
         };
         for kw in &self.blocker.keywords {
-            let clean = kw.trim().to_ascii_lowercase();
-            if !clean.is_empty() && !out.contains(&clean) {
-                out.push(clean);
+            if let Ok(clean) = validate_keyword(kw) {
+                if !out.contains(&clean) {
+                    out.push(clean);
+                }
             }
         }
         out
@@ -648,6 +677,28 @@ impl GuardDoc {
         self.enqueue_pending(PendingOp::RemoveDomain, Some(clean), now, delay_ms)
     }
 
+    pub fn add_keyword(&mut self, raw: &str) -> Result<String, String> {
+        let clean = validate_keyword(raw)?;
+        self.blocker
+            .pending
+            .retain(|p| !(p.op == PendingOp::RemoveKeyword && p.value.as_deref() == Some(&clean)));
+        if !self.blocker.keywords.contains(&clean) {
+            self.blocker.keywords.push(clean.clone());
+            self.blocker.keywords.sort();
+        }
+        Ok(clean)
+    }
+
+    pub fn request_remove_keyword(&mut self, keyword: &str, now: u64, delay_ms: u64) -> bool {
+        let Ok(clean) = validate_keyword(keyword) else {
+            return false;
+        };
+        if !self.blocker.keywords.contains(&clean) {
+            return false;
+        }
+        self.enqueue_pending(PendingOp::RemoveKeyword, Some(clean), now, delay_ms)
+    }
+
     pub fn set_enabled(&mut self, enable: bool, now: u64, delay_ms: u64) -> bool {
         if enable {
             self.blocker.pending.retain(|p| p.op != PendingOp::Disable);
@@ -676,39 +727,78 @@ impl GuardDoc {
         }
     }
 
-    /// Mengembalikan daftar domain terblokir tersaring untuk ditampilkan di Pengaturan → Fokus & Guard.
-    /// `filter_tab`: `0` = Kustom Saya, `1` = Anti-Porn 18+ (Global & ID), `2` = Semua.
+    /// Mengembalikan daftar domain & kata kunci terblokir tersaring untuk ditampilkan di Pengaturan → Fokus & Guard.
+    /// `filter_tab`: `0` = Domain Kustom, `1` = Kata Kunci (Kustom + Anti-Porn 18+), `2` = Anti-Porn 18+ (Domain), `3` = Semua.
     pub fn list_blocked_domains(&self, filter_tab: usize, query: &str) -> Vec<BlockedDomainRow> {
         let q = query.trim().to_ascii_lowercase();
-        let pending_removals: HashSet<&str> = self
+        let pending_domain_removals: HashSet<&str> = self
             .blocker
             .pending
             .iter()
             .filter(|p| p.op == PendingOp::RemoveDomain)
             .filter_map(|p| p.value.as_deref())
             .collect();
-        let custom_set: HashSet<&str> = self.blocker.domains.iter().map(String::as_str).collect();
+        let pending_kw_removals: HashSet<&str> = self
+            .blocker
+            .pending
+            .iter()
+            .filter(|p| p.op == PendingOp::RemoveKeyword)
+            .filter_map(|p| p.value.as_deref())
+            .collect();
+        let custom_domain_set: HashSet<&str> =
+            self.blocker.domains.iter().map(String::as_str).collect();
+        let custom_kw_set: HashSet<&str> =
+            self.blocker.keywords.iter().map(String::as_str).collect();
         let mut out = Vec::new();
 
-        if filter_tab == 0 || filter_tab == 2 {
+        if filter_tab == 0 || filter_tab == 3 {
             for d in &self.blocker.domains {
                 if q.is_empty() || d.contains(&q) {
                     out.push(BlockedDomainRow {
                         domain: d.clone(),
+                        kind: GuardEntryKind::Domain,
                         is_custom: true,
-                        pending_remove: pending_removals.contains(d.as_str()),
+                        pending_remove: pending_domain_removals.contains(d.as_str()),
                     });
                 }
             }
         }
-        if filter_tab == 1 || filter_tab == 2 {
+        if filter_tab == 1 || filter_tab == 3 {
+            for kw in &self.blocker.keywords {
+                if q.is_empty() || kw.contains(&q) {
+                    out.push(BlockedDomainRow {
+                        domain: kw.clone(),
+                        kind: GuardEntryKind::Keyword,
+                        is_custom: true,
+                        pending_remove: pending_kw_removals.contains(kw.as_str()),
+                    });
+                }
+            }
+        }
+        if filter_tab == 2 || filter_tab == 3 {
             for d in default_domains() {
-                if filter_tab == 2 && custom_set.contains(d.as_str()) {
+                if filter_tab == 3 && custom_domain_set.contains(d.as_str()) {
                     continue;
                 }
                 if q.is_empty() || d.contains(&q) {
                     out.push(BlockedDomainRow {
                         domain: d,
+                        kind: GuardEntryKind::Domain,
+                        is_custom: false,
+                        pending_remove: false,
+                    });
+                }
+            }
+        }
+        if filter_tab == 1 || filter_tab == 3 {
+            for kw in default_keywords() {
+                if custom_kw_set.contains(kw.as_str()) {
+                    continue;
+                }
+                if q.is_empty() || kw.contains(&q) {
+                    out.push(BlockedDomainRow {
+                        domain: kw,
+                        kind: GuardEntryKind::Keyword,
                         is_custom: false,
                         pending_remove: false,
                     });
@@ -1290,13 +1380,17 @@ mod tests {
 
         let custom_rows = doc.list_blocked_domains(0, "");
         assert_eq!(custom_rows.len(), 2);
-        assert!(custom_rows.iter().all(|r| r.is_custom));
+        assert!(custom_rows
+            .iter()
+            .all(|r| r.is_custom && r.kind == GuardEntryKind::Domain));
 
-        let porn_rows = doc.list_blocked_domains(1, "simontok");
+        let porn_rows = doc.list_blocked_domains(2, "simontok");
         assert!(!porn_rows.is_empty());
-        assert!(porn_rows.iter().all(|r| !r.is_custom && r.domain.contains("simontok")));
+        assert!(porn_rows.iter().all(|r| !r.is_custom
+            && r.kind == GuardEntryKind::Domain
+            && r.domain.contains("simontok")));
 
-        let all_rows = doc.list_blocked_domains(2, "");
+        let all_rows = doc.list_blocked_domains(3, "");
         assert_eq!(all_rows[0].domain, "tiktok.com");
         assert!(all_rows.len() > 600);
 
@@ -1310,5 +1404,75 @@ mod tests {
         doc.set_default_list(true, 21_000, DEFAULT_DELAY_MS);
         assert!(doc.blocker.pending.is_empty());
         assert!(doc.blocker.default_list);
+    }
+
+    #[test]
+    fn custom_keyword_blocker_validates_enforces_cooldown_lists_and_detects_browser_violations() {
+        // 1. Validasi kata kunci kustom
+        assert_eq!(validate_keyword("  Slot   Gacor! ").unwrap(), "slot gacor");
+        assert_eq!(validate_keyword("JUDOL").unwrap(), "judol");
+        assert!(validate_keyword("").is_err());
+        assert!(validate_keyword("a").is_err());
+        assert!(validate_keyword("   !!!  ").is_err());
+
+        // 2. Tambah kata kunci kustom -> langsung masuk effective_keywords & tab Kata Kunci (1)
+        let mut doc = GuardDoc::new(10_000, "2026-12-11");
+        assert_eq!(doc.add_keyword("Slot Gacor").unwrap(), "slot gacor");
+        assert_eq!(doc.add_keyword("judol").unwrap(), "judol");
+        assert_eq!(doc.blocker.keywords, vec!["judol".to_string(), "slot gacor".to_string()]);
+
+        let kws = doc.effective_keywords();
+        assert!(kws.contains(&"judol".to_string()));
+        assert!(kws.contains(&"slot gacor".to_string()));
+
+        // Tab 1 (Kata Kunci) menampilkan kata kunci kustom di paling atas lalu bawaan Anti-Porn
+        let kw_rows = doc.list_blocked_domains(1, "");
+        assert_eq!(kw_rows[0].domain, "judol");
+        assert_eq!(kw_rows[0].kind, GuardEntryKind::Keyword);
+        assert!(kw_rows[0].is_custom);
+        assert_eq!(kw_rows[1].domain, "slot gacor");
+        assert_eq!(kw_rows[1].kind, GuardEntryKind::Keyword);
+        assert!(kw_rows[1].is_custom);
+        assert!(kw_rows.iter().any(|r| !r.is_custom && r.kind == GuardEntryKind::Keyword));
+
+        // 3. Deteksi pelanggaran browser menangkap kata kunci kustom di judul & query pencarian
+        let blocked = doc.effective_domain_set();
+        assert_eq!(
+            detect_violation(
+                "opera.exe",
+                "Promo Slot Gacor Hari Ini - Opera",
+                Some("https://example-news.id/promo"),
+                false,
+                &blocked,
+                &kws
+            ),
+            Some((AlertKind::Keyword, "slot gacor".to_string()))
+        );
+        assert_eq!(
+            detect_violation(
+                "chrome.exe",
+                "Google Search",
+                Some("https://www.google.com/search?q=situs+judol+terpercaya"),
+                false,
+                &blocked,
+                &kws
+            ),
+            Some((AlertKind::Keyword, "judol".to_string()))
+        );
+
+        // 4. Hapus kata kunci kustom wajib cooldown 10 menit (anti-impulsif), bisa dibatalkan saat ditambah lagi
+        assert!(doc.request_remove_keyword("judol", 20_000, DEFAULT_DELAY_MS));
+        assert!(doc.blocker.keywords.contains(&"judol".to_string()));
+        let after_req = doc.list_blocked_domains(1, "judol");
+        assert_eq!(after_req.len(), 1);
+        assert!(after_req[0].pending_remove);
+
+        // Sebelum 10 menit belum terhapus
+        doc.sync_time(20_000 + DEFAULT_DELAY_MS - 1, "2026-12-11");
+        assert!(doc.blocker.keywords.contains(&"judol".to_string()));
+
+        // Tepat 10 menit terhapus otomatis
+        doc.sync_time(20_000 + DEFAULT_DELAY_MS, "2026-12-11");
+        assert!(!doc.blocker.keywords.contains(&"judol".to_string()));
     }
 }

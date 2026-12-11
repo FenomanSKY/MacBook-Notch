@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-08] Modul Produktivitas & Kesehatan Lokal: Pomodoro, Streak Anti-PMO 3x5, Hidrasi, & 20-20-20
+// [Diubah oleh Gemini - 2026-12-11] Tambah tick_second_events() untuk memicu obrolan Idle Companion (Pomodoro selesai & istirahat mata 20-20-20)
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -170,7 +170,14 @@ impl WellnessState {
 
     /// Maju 1 detik (dipanggil dari timer 1 dtk); mengembalikan `true` bila tampilan perlu dirender ulang.
     pub fn tick_second(&mut self) -> bool {
+        self.tick_second_events().0
+    }
+
+    /// Maju 1 detik dan melaporkan `(changed, pomodoro_focus_completed, eye20_triggered)`.
+    pub fn tick_second_events(&mut self) -> (bool, bool, bool) {
         let mut changed = false;
+        let mut pomodoro_focus_completed = false;
+        let mut eye20_triggered = false;
         if self.pomodoro_running {
             changed = true;
             if self.pomodoro_remaining_secs > 1 {
@@ -181,6 +188,7 @@ impl WellnessState {
                         self.pomodoro_sessions_today = self.pomodoro_sessions_today.saturating_add(1);
                         self.pomodoro_phase = PomodoroPhase::Break;
                         self.pomodoro_remaining_secs = POMODORO_BREAK_SECS;
+                        pomodoro_focus_completed = true;
                     }
                     PomodoroPhase::Break => {
                         self.pomodoro_phase = PomodoroPhase::Focus;
@@ -196,12 +204,14 @@ impl WellnessState {
                 self.eye20_remaining_secs -= 1;
             } else {
                 self.eye20_remaining_secs = EYE_20_INTERVAL_SECS;
+                eye20_triggered = true;
+                changed = true;
             }
             if self.eye20_remaining_secs / 60 != prev_min {
                 changed = true;
             }
         }
-        changed
+        (changed, pomodoro_focus_completed, eye20_triggered)
     }
 
     pub fn format_pomodoro_mmss(&self) -> String {

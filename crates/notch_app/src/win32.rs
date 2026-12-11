@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Orchestrator multi-window Win32 native (Auto-Close Mouse + Drop Mode Bar + Anti-Overlap Top Bar + Dock DWM Preview/Menu/Stacks + Control Center Flyout + Multi-Widget 10 Jenis + Caps Lock HUD)
+// [Diubah oleh Gemini - 2026-12-11] Perbaikan Bug Drag-Aside (hapus TIMER_DROP_WATCH_ID poller VK_LBUTTON -> ganti OLE IDropTarget CF_HDROP sejati) + Idle Companion Interaktif & Pengingat Salat Obrolan
 
 use crate::hotkeys::{HotkeyGuard, HK_HIDE_TO_LINE, HK_PALETTE, HK_SETTINGS};
 use crate::pro_windows::{register_pro_classes, ProWindows};
@@ -7,6 +7,7 @@ use crate::tray::{
 };
 use chrono::Local;
 use notch_core::calendar_id::{default_ics_path, parse_ics_events, FileShelf};
+use notch_core::companion::CompanionChime;
 use notch_core::finance::FinanceLedger;
 use notch_core::guard::{now_ms, GuardDoc};
 use notch_core::layout::{solve_idle_geometry, RectF};
@@ -17,7 +18,7 @@ use notch_core::notes::NotesVault;
 use notch_core::prayer::{DEFAULT_LAT_DEG, DEFAULT_LON_DEG};
 use notch_core::prompter::PrompterState;
 use notch_core::qr::encode_qr;
-use notch_core::settings::{NotchPage, Settings, ThemeMode};
+use notch_core::settings::{NotchPage, NotchShape, Settings, ThemeMode, TonePreset};
 use notch_core::theme::ThemePalette;
 use notch_core::wellness::WellnessState;
 use notch_render::canvas::Canvas;
@@ -33,14 +34,15 @@ use notch_sensors::desktop_pro_win::{
     minimize_hwnd, open_camera_mirror, open_downloads_folder, open_ms_settings, open_recycle_bin,
     restart_pc, set_start_with_windows, sleep_pc, trigger_voice_dictation,
 };
+use notch_sensors::guard_win::query_user_input_idle;
 use notch_sensors::hub::SensorHub;
 use notch_sensors::snip_ocr_win::capture_primary_screen_bgra;
 use notch_sensors::{MediaCommand, SensorCommand, SensorSnapshot, WM_APP_SENSOR_UPDATE};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Instant;
-use windows::core::{w, PCWSTR, Result};
-use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::core::{implement, w, PCWSTR, Ref, Result};
+use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY,
     DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -50,7 +52,15 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromWindow, SetWindowRgn, HGDIOBJ, HMONITOR, HRGN, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
+use windows::Win32::System::Com::{
+    IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::{
+    IDropTarget, IDropTarget_Impl, OleInitialize, OleUninitialize, RegisterDragDrop,
+    ReleaseStgMedium, RevokeDragDrop, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
+};
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow,
@@ -61,6 +71,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TRACKMOUSEEVENT, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
     VK_RETURN, VK_UP, VK_V,
 };
+use windows::Win32::UI::Input::{
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEMOUSE,
+};
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
@@ -69,10 +83,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW,
     MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_DROPFILES, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCHITTEST, WM_NCPAINT, WM_PAINT, WM_RBUTTONUP,
-    WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU,
+    WM_DROPFILES, WM_ERASEBKGND, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCHITTEST, WM_NCPAINT, WM_PAINT,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -88,11 +102,15 @@ const TIMER_DRAG_TICK_ID: usize = 2;
 const TIMER_HOVER_EXPAND_ID: usize = 3;
 const TIMER_HOVER_CLOSE_ID: usize = 4;
 const TIMER_OUTSIDE_CLICK_ID: usize = 5;
-const TIMER_DROP_WATCH_ID: usize = 6;
+const TIMER_LIVING_IDLE_ID: usize = 6;
 
 const HOVER_CLOSE_GRACE_MS: u32 = 260;
 const OUTSIDE_CLICK_POLL_MS: u32 = 120;
-const DROP_WATCH_POLL_MS: u32 = 160;
+const LIVING_IDLE_TICK_MS: u32 = 55;
+const CF_HDROP_FORMAT: u16 = 15;
+const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
+const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
+const RI_MOUSE_WHEEL_FLAG: u16 = 0x0400;
 
 const CLASS_MAIN: PCWSTR = w!("MacBookNotchV2Main");
 const CLASS_SETTINGS: PCWSTR = w!("MacBookNotchV2Settings");
@@ -223,8 +241,11 @@ struct AppRuntime {
     hover_expand_armed: bool,
     hover_close_armed: bool,
     outside_click_armed: bool,
+    living_idle_armed: bool,
+    anim_timer_active: bool,
     outside_hover_ticks: u8,
     last_caps_lock: bool,
+    last_input_tick_dw: u32,
     wallpaper_rotate_secs: u32,
     msg_taskbar_created: u32,
     last_tick: Instant,
@@ -236,7 +257,232 @@ thread_local! {
     static APP: RefCell<Option<AppRuntime>> = const { RefCell::new(None) };
 }
 
+struct OleGuard(bool);
+
+impl OleGuard {
+    fn init() -> Self {
+        let ok = unsafe { OleInitialize(None).is_ok() };
+        Self(ok)
+    }
+}
+
+impl Drop for OleGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                OleUninitialize();
+            }
+        }
+    }
+}
+
+fn should_arm_ole_drop_tray(expanded: bool, can_expand_menu: bool, has_file_hdrop: bool) -> bool {
+    !expanded && can_expand_menu && has_file_hdrop
+}
+
+/// Membaca delta scroll roda mouse dari `WM_INPUT` (Mouse-only, 0 keyboard hook, 0 heap alloc).
+fn read_raw_mouse_wheel_delta(hraw: HRAWINPUT) -> Option<i16> {
+    let mut raw = RAWINPUT::default();
+    let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+    let copied = unsafe {
+        GetRawInputData(
+            hraw,
+            RID_INPUT,
+            Some(&mut raw as *mut RAWINPUT as *mut core::ffi::c_void),
+            &mut size,
+            std::mem::size_of::<RAWINPUTHEADER>() as u32,
+        )
+    };
+    if copied == u32::MAX || raw.header.dwType != RIM_TYPEMOUSE.0 {
+        return None;
+    }
+    let mouse = unsafe { raw.data.mouse };
+    let flags = unsafe { mouse.Anonymous.Anonymous.usButtonFlags };
+    if (flags & RI_MOUSE_WHEEL_FLAG) == 0 {
+        return None;
+    }
+    let delta = unsafe { mouse.Anonymous.Anonymous.usButtonData } as i16;
+    (delta != 0).then_some(delta)
+}
+
+fn data_object_has_hdrop(data_obj: &IDataObject) -> bool {
+    let fmt = FORMATETC {
+        cfFormat: CF_HDROP_FORMAT,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    unsafe { data_obj.QueryGetData(&fmt).is_ok() }
+}
+
+fn extract_paths_from_hdrop(hdrop: HDROP) -> Vec<PathBuf> {
+    let mut dropped = Vec::new();
+    unsafe {
+        let count = DragQueryFileW(hdrop, u32::MAX, None);
+        for i in 0..count {
+            let len = DragQueryFileW(hdrop, i, None);
+            if len > 0 {
+                let mut buf = vec![0u16; (len as usize) + 1];
+                let copied = DragQueryFileW(hdrop, i, Some(&mut buf));
+                if copied > 0 {
+                    let path_str = String::from_utf16_lossy(&buf[..copied as usize]);
+                    dropped.push(PathBuf::from(path_str));
+                }
+            }
+        }
+    }
+    dropped
+}
+
+fn extract_paths_from_data_object(data_obj: &IDataObject) -> Vec<PathBuf> {
+    let fmt = FORMATETC {
+        cfFormat: CF_HDROP_FORMAT,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    let Ok(mut medium) = (unsafe { data_obj.GetData(&fmt) }) else {
+        return Vec::new();
+    };
+    let paths = if medium.tymed == (TYMED_HGLOBAL.0 as u32) {
+        let hglobal = unsafe { medium.u.hGlobal };
+        if !hglobal.is_invalid() {
+            extract_paths_from_hdrop(HDROP(hglobal.0))
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    unsafe {
+        ReleaseStgMedium(&mut medium);
+    }
+    paths
+}
+
+#[implement(IDropTarget)]
+struct NotchDropTarget;
+
+impl IDropTarget_Impl for NotchDropTarget_Impl {
+    fn DragEnter(
+        &self,
+        pdataobj: Ref<'_, IDataObject>,
+        _grfkeystate: MODIFIERKEYS_FLAGS,
+        _pt: &POINTL,
+        pdweffect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let has_files = pdataobj.as_ref().is_some_and(data_object_has_hdrop);
+        let accepted = with_app(|app| {
+            if !has_files {
+                return false;
+            }
+            if app.state.expanded {
+                app.state.drop_tray_armed = true;
+                app.state.active_page = NotchPage::Files;
+                app.state.files_sub_tab = 0;
+                app.render_main();
+                return true;
+            }
+            if should_arm_ole_drop_tray(
+                app.state.expanded,
+                app.state.drag.can_expand_menu(),
+                has_files,
+            ) && app.state.on_external_file_drag_approach()
+            {
+                app.state.expand_spring.snap(1.0);
+                app.outside_hover_ticks = 0;
+                app.sensors.set_expanded(true);
+                app.sync_expanded_watchers();
+                app.sync_window_position();
+                app.render_main();
+                return true;
+            }
+            false
+        })
+        .unwrap_or(false);
+        if !pdweffect.is_null() {
+            unsafe {
+                *pdweffect = if accepted {
+                    DROPEFFECT_COPY
+                } else {
+                    DROPEFFECT_NONE
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn DragOver(
+        &self,
+        _grfkeystate: MODIFIERKEYS_FLAGS,
+        _pt: &POINTL,
+        pdweffect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let armed = with_app(|app| app.state.drop_tray_armed).unwrap_or(false);
+        if !pdweffect.is_null() {
+            unsafe {
+                *pdweffect = if armed {
+                    DROPEFFECT_COPY
+                } else {
+                    DROPEFFECT_NONE
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> Result<()> {
+        with_app(|app| {
+            if app.state.on_external_file_drag_leave() {
+                app.sensors.set_expanded(app.state.expanded);
+                app.sync_expanded_watchers();
+                app.sync_window_position();
+                app.wake_animation();
+                app.render_main();
+            }
+        });
+        Ok(())
+    }
+
+    fn Drop(
+        &self,
+        pdataobj: Ref<'_, IDataObject>,
+        _grfkeystate: MODIFIERKEYS_FLAGS,
+        _pt: &POINTL,
+        pdweffect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let paths = pdataobj
+            .as_ref()
+            .map(extract_paths_from_data_object)
+            .unwrap_or_default();
+        let accepted = !paths.is_empty();
+        if accepted {
+            with_app(|app| {
+                app.handle_dropped_files(&paths);
+            });
+        } else {
+            with_app(|app| {
+                app.state.drop_tray_armed = false;
+                app.render_main();
+            });
+        }
+        if !pdweffect.is_null() {
+            unsafe {
+                *pdweffect = if accepted {
+                    DROPEFFECT_COPY
+                } else {
+                    DROPEFFECT_NONE
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn run_app(open_settings_on_start: bool) -> Result<()> {
+    let _ole_guard = OleGuard::init();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -311,7 +557,7 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
         geom.win_h_px as u32,
         geom.dpi,
     )?;
-    unsafe {
+    let ole_drop_registered = unsafe {
         let policy = DWMNCRP_DISABLED.0 as u32;
         let _ = DwmSetWindowAttribute(
             main_hwnd,
@@ -319,8 +565,15 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
             (&policy as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
-        DragAcceptFiles(main_hwnd, true);
-    }
+        let drop_target: IDropTarget = NotchDropTarget.into();
+        if RegisterDragDrop(main_hwnd, &drop_target).is_ok() {
+            true
+        } else {
+            DragAcceptFiles(main_hwnd, true);
+            false
+        }
+    };
+    let _ = ole_drop_registered;
     let vsync = VsyncPacer::start(main_hwnd).ok();
     let sensors = SensorHub::start(main_hwnd);
     let tray = TrayIcon::add(main_hwnd);
@@ -362,8 +615,11 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
         hover_expand_armed: false,
         hover_close_armed: false,
         outside_click_armed: false,
+        living_idle_armed: false,
+        anim_timer_active: false,
         outside_hover_ticks: 0,
         last_caps_lock: initial_caps,
+        last_input_tick_dw: query_user_input_idle().1,
         wallpaper_rotate_secs: 0,
         msg_taskbar_created,
         last_tick: Instant::now(),
@@ -378,7 +634,18 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
     unsafe {
         let _ = ShowWindow(main_hwnd, SW_SHOWNOACTIVATE);
         let _ = SetTimer(Some(main_hwnd), TIMER_CLOCK_ID, 1_000, None);
-        let _ = SetTimer(Some(main_hwnd), TIMER_DROP_WATCH_ID, DROP_WATCH_POLL_MS, None);
+        // Raw Input khusus Mouse-only (RIDEV_INPUTSINK) untuk mendeteksi roda scroll saat idle
+        // tanpa menyentuh keyboard sama sekali (0 keylogger, 0 global hook).
+        let raw_mouse = RAWINPUTDEVICE {
+            usUsagePage: HID_USAGE_PAGE_GENERIC,
+            usUsage: HID_USAGE_GENERIC_MOUSE,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: main_hwnd,
+        };
+        let _ = RegisterRawInputDevices(
+            &[raw_mouse],
+            std::mem::size_of::<RAWINPUTDEVICE>() as u32,
+        );
     }
 
     with_app(|app| {
@@ -408,9 +675,14 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
         }
         app.render_main();
         app.sync_pro_windows();
+        if app.state.companion.is_speaking() {
+            app.wake_animation();
+        } else {
+            app.sync_living_idle_timer();
+        }
         if open_settings_on_start {
             app.open_settings_window();
-        } else {
+        } else if !app.state.companion.is_speaking() {
             app.trim_idle_memory();
         }
     });
@@ -432,6 +704,29 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
 impl AppRuntime {
     fn scale(&self) -> f32 {
         self.dpi / 96.0
+    }
+
+    fn handle_dropped_files(&mut self, dropped: &[PathBuf]) {
+        if dropped.is_empty() {
+            return;
+        }
+        for p in dropped {
+            self.state.shelf.push_path(p);
+        }
+        let _ = self.state.shelf.save_atomic(&self.shelf_path);
+        self.state.drop_tray_armed = false;
+        self.state.active_page = NotchPage::Files;
+        self.state.files_sub_tab = 0;
+        self.state.status_toast = Some(format!(
+            "{} berkas ditambahkan ke Rak File",
+            dropped.len()
+        ));
+        self.state.set_expanded(true);
+        self.sensors.set_expanded(true);
+        self.sync_expanded_watchers();
+        self.sync_window_position();
+        self.wake_animation();
+        self.render_main();
     }
 
     fn render_main(&mut self) {
@@ -501,6 +796,8 @@ impl AppRuntime {
 
     fn wake_animation(&mut self) {
         self.last_tick = Instant::now();
+        self.anim_timer_active = true;
+        self.sync_living_idle_timer();
         if let Some(v) = &self.vsync {
             v.set_active(true);
         }
@@ -509,16 +806,59 @@ impl AppRuntime {
         }
     }
 
-    fn stop_animation_if_idle(&self) {
+    fn stop_animation_if_idle(&mut self) {
+        self.anim_timer_active = false;
         if let Some(v) = &self.vsync {
             v.set_active(false);
         }
         unsafe {
             let _ = KillTimer(Some(self.main_hwnd), TIMER_DRAG_TICK_ID);
         }
+        self.sync_living_idle_timer();
         if !self.state.expanded && !self.state.settings_open && !self.state.palette_open {
             self.trim_idle_memory();
         }
+    }
+
+    /// Mengatur pulse organik super ringan (~18 fps) untuk napas mikro kapsul & eye-tracking mata saat idle.
+    /// Otomatis mati 0% saat panel terbuka, sedang animasi 60fps, reduced_motion, atau fitur companion OFF.
+    fn sync_living_idle_timer(&mut self) {
+        let need_living = !self.state.expanded
+            && !self.anim_timer_active
+            && self.state.settings.show_idle_blink
+            && !self.state.settings.reduced_motion
+            && self.state.drag.can_expand_menu()
+            && !self.state.music_playing
+            && self.state.settings.effective_shape() != NotchShape::Minimal;
+        if need_living && !self.living_idle_armed {
+            unsafe {
+                let _ = SetTimer(
+                    Some(self.main_hwnd),
+                    TIMER_LIVING_IDLE_ID,
+                    LIVING_IDLE_TICK_MS,
+                    None,
+                );
+            }
+            self.living_idle_armed = true;
+        } else if !need_living && self.living_idle_armed {
+            unsafe {
+                let _ = KillTimer(Some(self.main_hwnd), TIMER_LIVING_IDLE_ID);
+            }
+            self.living_idle_armed = false;
+        }
+    }
+
+    fn update_companion_cursor_gaze(&mut self) {
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return;
+        }
+        let scale = self.scale();
+        let notch_cx = (self.home_win_x_dip + MAIN_CANVAS_W_DIP * 0.5) * scale;
+        let notch_cy = (self.home_win_y_dip + 18.0) * scale;
+        let dx_norm = ((pt.x as f32 - notch_cx) / (480.0 * scale)).clamp(-1.0, 1.0);
+        let dy_norm = ((pt.y as f32 - notch_cy) / (440.0 * scale)).clamp(-1.0, 1.0);
+        self.state.companion.update_cursor_gaze(dx_norm, dy_norm);
     }
 
     fn arm_hover_expand_timer(&mut self, delay_ms: u32) {
@@ -584,6 +924,7 @@ impl AppRuntime {
         if !self.state.expanded {
             self.cancel_hover_close_timer();
         }
+        self.sync_living_idle_timer();
     }
 
     fn cursor_in_main_hit_area(&self) -> bool {
@@ -643,6 +984,29 @@ impl AppRuntime {
     fn save_settings_if_needed(&self, dirty: bool) {
         if dirty {
             let _ = self.state.settings.save_atomic(&self.config_path);
+        }
+    }
+
+    fn flush_companion_chime(&mut self) {
+        if let Some(chime) = self.state.companion.take_pending_chime() {
+            if self.state.quiet_mode {
+                return;
+            }
+            match chime {
+                CompanionChime::Adzan => {
+                    let custom = self.state.settings.adzan_audio_path.trim();
+                    if !custom.is_empty() && PathBuf::from(custom).is_file() {
+                        self.sensors
+                            .send(SensorCommand::PlayLocalWav(PathBuf::from(custom)));
+                    } else {
+                        self.sensors.send(SensorCommand::PlayTone(TonePreset::AdzanChime));
+                    }
+                }
+                CompanionChime::SoftReminder => {
+                    self.sensors
+                        .send(SensorCommand::PlayTone(self.state.settings.tone_preset));
+                }
+            }
         }
     }
 
@@ -1396,6 +1760,7 @@ impl AppRuntime {
                 | UiAction::GuardSetStrictMode(_)
                 | UiAction::GuardCancelPending
                 | UiAction::GuardRemoveCustomDomain(_)
+                | UiAction::GuardRemoveCustomKeyword(_)
                 | UiAction::GuardRemoveVisibleRow(_)
                 | UiAction::SettingsSubmitGuardAdd
                 | UiAction::StreakResisted
@@ -1478,6 +1843,16 @@ impl AppRuntime {
                 self.state.settings.dock_pinned.clone(),
             ));
         }
+        if matches!(
+            action,
+            UiAction::CompanionTestPrayerReminder
+                | UiAction::CompanionTestGreeting
+                | UiAction::CompanionTestTypingCare
+                | UiAction::CompanionTestMusic
+                | UiAction::CompanionTestWater
+        ) {
+            self.flush_companion_chime();
+        }
         self.sensors.set_expanded(self.state.expanded);
         self.sync_expanded_watchers();
         self.sync_window_position();
@@ -1510,6 +1885,19 @@ impl AppRuntime {
                 }
                 Err(e) => {
                     self.state.status_toast = Some(format!("Domain tidak valid: {e}"));
+                }
+            },
+            InlineInputMode::GuardAddKeyword => match self.state.guard.add_keyword(&raw) {
+                Ok(kw) => {
+                    let _ = self.state.guard.save_atomic(&self.guard_path);
+                    self.sensors.send(SensorCommand::UpdateGuardConfig {
+                        doc: Box::new(self.state.guard.clone()),
+                        screen_time_enabled: self.state.settings.guard_screen_time_enabled,
+                    });
+                    self.state.status_toast = Some(format!("Kata kunci \"{kw}\" diblokir"));
+                }
+                Err(e) => {
+                    self.state.status_toast = Some(format!("Kata kunci tidak valid: {e}"));
                 }
             },
             InlineInputMode::NoteAddTask => {
@@ -1812,11 +2200,22 @@ fn primary_work_area_and_dpi() -> (RECT, f32) {
     monitor_work_area_and_dpi(mon)
 }
 
-fn sync_clock(state: &mut ShellState) -> bool {
+fn sync_clock(state: &mut ShellState, last_input_tick_dw: &mut u32) -> (bool, bool) {
     let now = Local::now();
+    let (user_idle_secs, cur_tick) = query_user_input_idle();
+    let input_active = cur_tick != *last_input_tick_dw;
+    *last_input_tick_dw = cur_tick;
     let dt_changed = state.sync_datetime(now.date_naive(), now.time());
-    let well_changed = state.wellness.tick_second();
-    dt_changed || well_changed
+    let (well_changed, pomo_done, eye20_done) = state.wellness.tick_second_events();
+    let comp_woke = state.tick_companion_second(
+        now.date_naive(),
+        now.time(),
+        user_idle_secs,
+        input_active,
+        pomo_done,
+        eye20_done,
+    );
+    (dt_changed || well_changed || comp_woke, comp_woke)
 }
 
 fn lparam_xy_dip(lparam: LPARAM, dpi: f32) -> (f32, f32) {
@@ -1980,6 +2379,10 @@ unsafe extern "system" fn main_wnd_proc(
                         .as_ref()
                         .is_some_and(|area| area.contains(lx, ly));
                     if inside {
+                        if app.state.companion.on_hover_peek(app.state.settings.show_idle_blink) {
+                            app.wake_animation();
+                            app.render_main();
+                        }
                         if let Some(delay_ms) = app.state.hover_expand_delay_ms() {
                             app.arm_hover_expand_timer(delay_ms);
                         }
@@ -2076,6 +2479,24 @@ unsafe extern "system" fn main_wnd_proc(
             });
             return LRESULT(0);
         }
+        WM_INPUT => {
+            if let Some(wheel_delta) =
+                read_raw_mouse_wheel_delta(HRAWINPUT(lparam.0 as *mut core::ffi::c_void))
+            {
+                with_app(|app| {
+                    if !app.state.expanded
+                        && app.state.drag.can_expand_menu()
+                        && app
+                            .state
+                            .companion
+                            .on_scroll_wheel(wheel_delta, app.state.settings.show_idle_blink)
+                    {
+                        app.wake_animation();
+                    }
+                });
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
             if delta != 0 {
@@ -2113,39 +2534,11 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_DROPFILES => {
             let hdrop = HDROP(wparam.0 as *mut core::ffi::c_void);
-            let count = DragQueryFileW(hdrop, u32::MAX, None);
-            let mut dropped = Vec::new();
-            for i in 0..count {
-                let len = DragQueryFileW(hdrop, i, None);
-                if len > 0 {
-                    let mut buf = vec![0u16; (len as usize) + 1];
-                    let copied = DragQueryFileW(hdrop, i, Some(&mut buf));
-                    if copied > 0 {
-                        let path_str = String::from_utf16_lossy(&buf[..copied as usize]);
-                        dropped.push(PathBuf::from(path_str));
-                    }
-                }
-            }
+            let dropped = extract_paths_from_hdrop(hdrop);
             DragFinish(hdrop);
             if !dropped.is_empty() {
                 with_app(|app| {
-                    for p in &dropped {
-                        app.state.shelf.push_path(p);
-                    }
-                    let _ = app.state.shelf.save_atomic(&app.shelf_path);
-                    app.state.drop_tray_armed = false;
-                    app.state.active_page = NotchPage::Files;
-                    app.state.files_sub_tab = 0;
-                    app.state.status_toast = Some(format!(
-                        "{} berkas ditambahkan ke Rak File",
-                        dropped.len()
-                    ));
-                    app.state.set_expanded(true);
-                    app.sensors.set_expanded(true);
-                    app.sync_expanded_watchers();
-                    app.sync_window_position();
-                    app.wake_animation();
-                    app.render_main();
+                    app.handle_dropped_files(&dropped);
                 });
             }
             return LRESULT(0);
@@ -2155,7 +2548,12 @@ unsafe extern "system" fn main_wnd_proc(
                 match wparam.0 {
                     TIMER_CLOCK_ID => {
                         with_app(|app| {
-                            let mut dirty = sync_clock(&mut app.state);
+                            let (mut dirty, comp_woke) =
+                                sync_clock(&mut app.state, &mut app.last_input_tick_dw);
+                            app.flush_companion_chime();
+                            if comp_woke {
+                                app.wake_animation();
+                            }
                             let today_str = Local::now().format("%Y-%m-%d").to_string();
                             if app.state.guard.sync_time(now_ms(), &today_str) {
                                 let _ = app.state.guard.save_atomic(&app.guard_path);
@@ -2215,6 +2613,27 @@ unsafe extern "system" fn main_wnd_proc(
                                     app.sync_pro_windows();
                                 }
                             }
+                            app.sync_living_idle_timer();
+                        });
+                        return LRESULT(0);
+                    }
+                    TIMER_LIVING_IDLE_ID => {
+                        with_app(|app| {
+                            if app.state.expanded
+                                || app.anim_timer_active
+                                || !app.state.settings.show_idle_blink
+                                || app.state.settings.reduced_motion
+                                || !app.state.drag.can_expand_menu()
+                            {
+                                app.sync_living_idle_timer();
+                                return;
+                            }
+                            app.update_companion_cursor_gaze();
+                            app.state.companion.tick_living_ambient(
+                                LIVING_IDLE_TICK_MS,
+                                app.state.settings.reduced_motion,
+                            );
+                            app.render_main();
                         });
                         return LRESULT(0);
                     }
@@ -2299,35 +2718,6 @@ unsafe extern "system" fn main_wnd_proc(
                         });
                         return LRESULT(0);
                     }
-                    TIMER_DROP_WATCH_ID => {
-                        // Sangat hemat CPU: 1 instruksi cek tombol mouse kiri; langsung keluar bila tidak sedang menyeret!
-                        if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) == 0 {
-                            return LRESULT(0);
-                        }
-                        with_app(|app| {
-                            if app.state.expanded
-                                || app.state.drag.is_pressing_or_dragging()
-                                || app.pro_wins.dragging_overlay.is_some()
-                                || app.pro_wins.snip.is_some()
-                                || app.pro_wins.colorpick.is_some()
-                            {
-                                return;
-                            }
-                            let (cx, cy) = cursor_screen_dip(app.dpi);
-                            let in_top_drop_zone = cy <= app.work_area_dip.y + 56.0
-                                && (cx - app.work_area_dip.center_x()).abs() <= 236.0;
-                            if in_top_drop_zone && app.state.on_external_file_drag_approach() {
-                                // Buka penuh seketika agar WM_DROPFILES selalu menangkap file yang dijatuhkan dari bar/garis!
-                                app.state.expand_spring.snap(1.0);
-                                app.outside_hover_ticks = 0;
-                                app.sensors.set_expanded(true);
-                                app.sync_expanded_watchers();
-                                app.sync_window_position();
-                                app.render_main();
-                            }
-                        });
-                        return LRESULT(0);
-                    }
                     _ => {}
                 }
             }
@@ -2338,6 +2728,12 @@ unsafe extern "system" fn main_wnd_proc(
                     .as_millis()
                     .clamp(1, 64) as u32;
                 app.last_tick = now;
+                if !app.state.expanded && app.state.settings.show_idle_blink {
+                    app.update_companion_cursor_gaze();
+                    app.state
+                        .companion
+                        .tick_living_ambient(dt_ms, app.state.settings.reduced_motion);
+                }
                 let moving = app.state.tick(dt_ms);
                 app.sync_window_position();
                 app.render_main();
@@ -2488,6 +2884,7 @@ unsafe extern "system" fn main_wnd_proc(
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         WM_DESTROY => {
+            let _ = RevokeDragDrop(hwnd);
             PostQuitMessage(0);
             return LRESULT(0);
         }
@@ -2548,6 +2945,24 @@ unsafe extern "system" fn settings_wnd_proc(
                 }
             });
             return LRESULT(0);
+        }
+        WM_INPUT => {
+            if let Some(wheel_delta) =
+                read_raw_mouse_wheel_delta(HRAWINPUT(lparam.0 as *mut core::ffi::c_void))
+            {
+                with_app(|app| {
+                    if !app.state.expanded
+                        && app.state.drag.can_expand_menu()
+                        && app
+                            .state
+                            .companion
+                            .on_scroll_wheel(wheel_delta, app.state.settings.show_idle_blink)
+                    {
+                        app.wake_animation();
+                    }
+                });
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
@@ -3389,6 +3804,7 @@ mod tests {
             extra: None,
             corner_radius: idle_geo.corner_radius,
             concave_ear_radius: idle_geo.concave_ear_radius,
+            is_anchored: true,
         });
         apply_main_window_hit_region(hwnd, &hit_area, 1.0);
         unsafe {
@@ -3529,5 +3945,131 @@ mod tests {
             *v + 1
         });
         assert_eq!(outer, Some(43));
+    }
+
+    #[test]
+    fn ole_drop_guard_requires_file_hdrop_and_anchored_state() {
+        // Klik / seret teks atau tab browser (bukan CF_HDROP) TIDAK boleh membuka Drop Tray
+        assert!(!should_arm_ole_drop_tray(false, true, false));
+        // Notch sedang digeser (Holding/Returning -> can_expand_menu=false) TIDAK boleh membuka Drop Tray
+        assert!(!should_arm_ole_drop_tray(false, false, true));
+        // Sudah terbuka -> tidak perlu arm ulang
+        assert!(!should_arm_ole_drop_tray(true, true, true));
+        // Hanya file CF_HDROP nyata saat Anchored & idle
+        assert!(should_arm_ole_drop_tray(false, true, true));
+    }
+
+    #[test]
+    fn dragged_aside_old_position_is_click_through_to_browser_tabs() {
+        let _guard = WIN_PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use notch_core::settings::NotchShape;
+        use notch_render::scenes::notch_idle::IdleRenderBounds;
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        unsafe extern "system" fn probe_wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        let hinst = unsafe { GetModuleHandleW(None).expect("hinstance") };
+        let cls_name = w!("MacBookNotchDraggedProbeV2");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(probe_wnd_proc),
+            hInstance: hinst.into(),
+            lpszClassName: cls_name,
+            ..Default::default()
+        };
+        unsafe {
+            RegisterClassW(&wc);
+        }
+        let geom = compute_main_window_geometry(
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1032,
+            },
+            96.0,
+        );
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                cls_name,
+                w!("ProbeDrag"),
+                WS_POPUP,
+                geom.win_x_px,
+                geom.win_y_px,
+                geom.win_w_px,
+                geom.win_h_px,
+                None,
+                None,
+                Some(hinst.into()),
+                None,
+            )
+            .expect("create dragged probe window")
+        };
+        let cfg = Settings {
+            shape: NotchShape::ThinNotch,
+            ..Settings::default()
+        };
+        let idle_geo = solve_idle_geometry(MAIN_CANVAS_W_DIP, &cfg, false, 0.0);
+        let hit_area = NotchHitArea::Idle(IdleRenderBounds {
+            primary: idle_geo.primary,
+            secondary: idle_geo.secondary,
+            extra: None,
+            corner_radius: idle_geo.corner_radius,
+            concave_ear_radius: idle_geo.concave_ear_radius,
+            is_anchored: false,
+        });
+        apply_main_window_hit_region(hwnd, &hit_area, 1.0);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+
+        // Geser jendela notch sejauh (+260, +30) px (simulasi Drag-Aside Holding)
+        let ox = 260;
+        let oy = 30;
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                geom.win_x_px + ox,
+                geom.win_y_px + oy,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE,
+            );
+        }
+
+        // 1. Titik di BEKAS posisi notch (area tab browser di tengah atas!) HARUS klik-tembus (bukan hwnd)
+        let old_notch_center = POINT {
+            x: geom.win_x_px + (idle_geo.primary.center_x().round() as i32),
+            y: geom.win_y_px + (idle_geo.primary.center_y().round() as i32),
+        };
+        let hit_old = unsafe { WindowFromPoint(old_notch_center) };
+
+        // 2. Titik di posisi BARU body notch (sudah digeser) tetap mengenai hwnd
+        let new_notch_center = POINT {
+            x: geom.win_x_px + ox + (idle_geo.primary.center_x().round() as i32),
+            y: geom.win_y_px + oy + (idle_geo.primary.center_y().round() as i32),
+        };
+        let hit_new = unsafe { WindowFromPoint(new_notch_center) };
+
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+
+        assert_ne!(
+            hit_old, hwnd,
+            "Bekas area notch setelah digeser HARUS 100% klik-tembus ke tab browser di belakangnya!"
+        );
+        assert_eq!(
+            hit_new, hwnd,
+            "Body notch di posisi hasil geseran harus tetap interaktif"
+        );
     }
 }

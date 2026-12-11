@@ -1,4 +1,4 @@
-# [Diubah oleh Gemini - 2026-12-08] Biner utama MacBook Notch v2 (100% Native Rust Win32 + DirectComposition)
+# [Diubah oleh Gemini - 2026-12-11] Tambah fitur OLE IDropTarget sejati & Win32_UI_Input (Raw Input Mouse-only wheel untuk Living Idle Companion)
 [package]
 name = "notch_app"
 version.workspace = true
@@ -29,9 +29,14 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

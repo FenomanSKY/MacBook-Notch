@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-10] Skema pengaturan utama MacBook Notch v2 (Floating + Drag-Aside + Anti-Porn + Launcher Pin + Multi-Widget 10 Jenis + Export/Import Tata Letak)
+// [Diubah oleh Gemini - 2026-12-11] Tambah 5 gaya UI Notif Minimalis (NotifUiStyle) & filter granular 5 kategori notifikasi idle
 
 use crate::dock::{
     DesktopWidgetInstance, DesktopWidgetKind, DisplayProjectionMode, DockMaterial, WallpaperKind,
@@ -297,6 +297,63 @@ impl TonePreset {
     }
 }
 
+/// 5 gaya tampilan notifikasi idle minimalis yang menyatu dengan kapsul idle OLED.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotifUiStyle {
+    /// 1 kapsul hitam OLED setinggi idle persis, melebar lembut seperlunya (default paling menyatu).
+    #[default]
+    InlineMinimal,
+    /// Kapsul idle asli tetap utuh; muncul sayap mini terpisah di kanan kapsul.
+    SideWing,
+    /// Lebar kapsul hampir tidak berubah; ikon + teks super ringkas di dalam kapsul idle.
+    MicroWhisper,
+    /// Kiri menampilkan ikon + teks singkat, pembatas tipis, kanan tetap menampilkan jam & mata.
+    SplitPill,
+    /// Ultra-zen minimalis: hanya 1 titik warna halus + teks tenang + mata.
+    PulseDot,
+}
+
+impl NotifUiStyle {
+    pub const ALL: [NotifUiStyle; 5] = [
+        NotifUiStyle::InlineMinimal,
+        NotifUiStyle::SideWing,
+        NotifUiStyle::MicroWhisper,
+        NotifUiStyle::SplitPill,
+        NotifUiStyle::PulseDot,
+    ];
+
+    pub fn label_id(self) -> &'static str {
+        match self {
+            Self::InlineMinimal => "Menyatu",
+            Self::SideWing => "Sayap",
+            Self::MicroWhisper => "Mikro",
+            Self::SplitPill => "Terpisah",
+            Self::PulseDot => "Titik",
+        }
+    }
+
+    pub fn desc_id(self) -> &'static str {
+        match self {
+            Self::InlineMinimal => "1 kapsul OLED ringkas menyatu dengan tinggi idle",
+            Self::SideWing => "Kapsul idle tetap utuh + sayap mini di samping kanan",
+            Self::MicroWhisper => "Bisikan ultra-ringkas di dalam lebar kapsul idle",
+            Self::SplitPill => "Notif di kiri | jam asli & mata tetap tampil di kanan",
+            Self::PulseDot => "Titik warna tenang + teks minimalis tanpa ikon ramai",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::InlineMinimal => Self::SideWing,
+            Self::SideWing => Self::MicroWhisper,
+            Self::MicroWhisper => Self::SplitPill,
+            Self::SplitPill => Self::PulseDot,
+            Self::PulseDot => Self::InlineMinimal,
+        }
+    }
+}
+
 /// Mode tampilan Desktop Widget Standalone (draggable + snap-to-grid 16 DIP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -407,6 +464,12 @@ pub struct Settings {
     pub nook_wide: bool,
     pub show_idle_blink: bool,
     pub show_startup_greeting: bool,
+    pub notif_ui_style: NotifUiStyle,
+    pub prayer_reminder_enabled: bool,
+    pub notif_greeting_enabled: bool,
+    pub notif_typing_care_enabled: bool,
+    pub notif_music_enabled: bool,
+    pub notif_wellness_battery_enabled: bool,
     pub pinned: bool,
     pub last_page: NotchPage,
     pub visible_pages: Vec<NotchPage>,
@@ -471,6 +534,12 @@ impl Default for Settings {
             nook_wide: false,
             show_idle_blink: true,
             show_startup_greeting: true,
+            notif_ui_style: NotifUiStyle::InlineMinimal,
+            prayer_reminder_enabled: true,
+            notif_greeting_enabled: true,
+            notif_typing_care_enabled: true,
+            notif_music_enabled: true,
+            notif_wellness_battery_enabled: true,
             pinned: false,
             last_page: NotchPage::Home,
             visible_pages: NotchPage::ALL.to_vec(),
