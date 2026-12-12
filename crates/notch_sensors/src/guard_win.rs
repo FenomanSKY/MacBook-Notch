@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-09] Watcher foreground browser nyata (UIA omnibox throttled >=500ms + tutup tab aman + kunci 45d + hosts helper + Screen Time)
+// [Diubah oleh Gemini - 2026-12-12] Watcher foreground browser nyata dengan cache domain/keyword 0-alokasi per tick & cek hosts hemat I/O (UIA omnibox throttled + tutup tab aman + Screen Time)
 
 use chrono::{Local, Timelike};
 use notch_core::guard::{
@@ -8,6 +8,7 @@ use notch_core::guard::{
     HELPER_INSTALL_DIR, SCHEDULED_TASK_NAME,
 };
 use notch_core::screentime::{ScreenTimeDay, ScreenTimeStore};
+use std::collections::HashSet;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -65,6 +66,10 @@ pub struct GuardRuntimeMonitor {
     cached_bar: Option<(isize, String, bool)>,
     cached_hosts_applied: bool,
     cached_helper_installed: bool,
+    cached_blocked_set: HashSet<String>,
+    cached_eff_domains: Vec<String>,
+    cached_keywords: Vec<String>,
+    config_dirty: bool,
 }
 
 impl Default for GuardRuntimeMonitor {
@@ -79,35 +84,49 @@ impl Default for GuardRuntimeMonitor {
             last_uia_at: Instant::now() - Duration::from_secs(5),
             last_sample_at: Instant::now(),
             last_flush_at: Instant::now(),
-            last_hosts_check_at: Instant::now() - Duration::from_secs(60),
+            last_hosts_check_at: Instant::now() - Duration::from_secs(300),
             cached_bar: None,
             cached_hosts_applied: false,
             cached_helper_installed: false,
+            cached_blocked_set: HashSet::new(),
+            cached_eff_domains: Vec::new(),
+            cached_keywords: Vec::new(),
+            config_dirty: true,
         }
     }
 }
 
 impl GuardRuntimeMonitor {
+    /// Menandai bahwa konfigurasi `GuardDoc` berubah sehingga cache domain/kata kunci & status hosts disegarkan sekali saja.
+    pub fn invalidate_config(&mut self) {
+        self.config_dirty = true;
+    }
+
     pub fn sample(&mut self, doc: &GuardDoc, screen_time_enabled: bool) -> GuardWatchUpdate {
         let now = now_ms();
         let dt_secs = self.last_sample_at.elapsed().as_secs().clamp(1, 10);
         self.last_sample_at = Instant::now();
 
-        let blocked_set = doc.effective_domain_set();
-        self.screen_time.set_blocked(blocked_set.clone());
+        if self.config_dirty {
+            self.cached_blocked_set = doc.effective_domain_set();
+            self.cached_eff_domains = doc.effective_domains();
+            self.cached_keywords = doc.effective_keywords();
+            self.screen_time.set_blocked(self.cached_blocked_set.clone());
+            self.last_hosts_check_at = Instant::now() - Duration::from_secs(300);
+            self.config_dirty = false;
+        }
 
-        if self.last_hosts_check_at.elapsed() >= Duration::from_secs(15) {
+        if self.last_hosts_check_at.elapsed() >= Duration::from_secs(120) {
             self.cached_helper_installed = is_helper_installed();
-            let eff = doc.effective_domains();
             self.cached_hosts_applied = std::fs::read_to_string(DEFAULT_HOSTS_PATH)
-                .map(|c| is_hosts_applied(&c, doc.blocker.enabled, &eff))
+                .map(|c| is_hosts_applied(&c, doc.blocker.enabled, &self.cached_eff_domains))
                 .unwrap_or(false);
             self.last_hosts_check_at = Instant::now();
         }
 
         let fg = unsafe { GetForegroundWindow() };
         let mut alert = None;
-        if !fg.is_invalid() {
+        if !fg.is_invalid() && (doc.blocker.enabled || screen_time_enabled) {
             let exe = foreground_exe_name(fg).unwrap_or_default();
             let title = foreground_window_title(fg);
             let browser = is_browser_exe(&exe);
@@ -126,14 +145,13 @@ impl GuardRuntimeMonitor {
             };
 
             if doc.blocker.enabled && browser {
-                let keywords = doc.effective_keywords();
                 if let Some((kind, matched)) = detect_violation(
                     &exe,
                     &title,
                     bar_val.as_deref(),
                     bar_focused,
-                    &blocked_set,
-                    &keywords,
+                    &self.cached_blocked_set,
+                    &self.cached_keywords,
                 ) {
                     let hwnd_key = fg.0 as isize;
                     let mut auto_closed = false;

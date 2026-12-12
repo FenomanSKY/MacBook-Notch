@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-12] Wiring Garis Cahaya Bloom hijau responsif beat 30fps (WASAPI lock-free) + Auto-Idle Bloom morph & wake instan (<33ms) pada interaksi/lagu baru/catatan/pengingat
+// [Diubah oleh Gemini - 2026-12-12] Smart Adaptive Idle Rendering (~0% CPU/GPU saat diam) + Present1 Dirty-Rect + Lazy Sensor Flags + Hover FX IDC_HAND + Bloom Beat 30fps
 
 use crate::hotkeys::{HotkeyGuard, HK_HIDE_TO_LINE, HK_PALETTE, HK_SETTINGS};
 use crate::pro_windows::{register_pro_classes, ProWindows};
@@ -8,6 +8,7 @@ use crate::tray::{
 use chrono::Local;
 use notch_core::calendar_id::{default_ics_path, parse_ics_events, FileShelf};
 use notch_core::companion::CompanionChime;
+use notch_core::dock::DesktopWidgetKind;
 use notch_core::finance::FinanceLedger;
 use notch_core::guard::{now_ms, GuardDoc};
 use notch_core::layout::{solve_idle_geometry, RectF};
@@ -108,7 +109,9 @@ const TIMER_LIVING_IDLE_ID: usize = 6;
 const HOVER_CLOSE_GRACE_MS: u32 = 260;
 const OUTSIDE_CLICK_POLL_MS: u32 = 120;
 const LIVING_IDLE_TICK_MS: u32 = 55;
+const LIVING_IDLE_DORMANT_MS: u32 = 160;
 const BLOOM_BEAT_TICK_MS: u32 = 33;
+const BLOOM_SILENT_POLL_MS: u32 = 150;
 const CF_HDROP_FORMAT: u16 = 15;
 const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
 const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
@@ -253,6 +256,10 @@ struct AppRuntime {
     wallpaper_rotate_secs: u32,
     msg_taskbar_created: u32,
     last_tick: Instant,
+    last_living_tick: Instant,
+    last_trim_at: Instant,
+    last_gaze_cursor_px: (i32, i32),
+    last_win_pos_px: Option<(i32, i32)>,
     _tray: TrayIcon,
     _hotkeys: HotkeyGuard,
 }
@@ -629,6 +636,10 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
         wallpaper_rotate_secs: 0,
         msg_taskbar_created,
         last_tick: Instant::now(),
+        last_living_tick: Instant::now(),
+        last_trim_at: Instant::now(),
+        last_gaze_cursor_px: (i32::MIN, i32::MIN),
+        last_win_pos_px: None,
         _tray: tray,
         _hotkeys: hotkeys,
     };
@@ -749,7 +760,10 @@ impl AppRuntime {
             &mut self.main_hits,
         );
         self.state.drag.offset = saved_offset;
-        let _ = self.main_surface.end_draw_and_present(&self.dev);
+        let dirty_px = hit_area_dirty_rect_px(&area, self.scale());
+        let _ = self
+            .main_surface
+            .end_draw_and_present_dirty(&self.dev, dirty_px);
         self.sync_main_window_region(&area);
         self.last_hit_area = Some(area);
     }
@@ -765,7 +779,7 @@ impl AppRuntime {
         }
     }
 
-    fn sync_window_position(&self) {
+    fn sync_window_position(&mut self) {
         let (ox, oy) = self.state.drag.offset_xy();
         // Hindari tumpang tindih dengan macOS Top Menu Bar (26 DIP) saat panel Notch terbuka!
         let topbar_clear = if self.state.settings.topbar_enabled && self.state.expanded {
@@ -776,6 +790,10 @@ impl AppRuntime {
         let scale = self.scale();
         let x_px = ((self.home_win_x_dip + ox) * scale).round() as i32;
         let y_px = ((self.home_win_y_dip + oy + topbar_clear) * scale).round() as i32;
+        if self.last_win_pos_px == Some((x_px, y_px)) {
+            return;
+        }
+        self.last_win_pos_px = Some((x_px, y_px));
         unsafe {
             let _ = SetWindowPos(
                 self.main_hwnd,
@@ -805,11 +823,14 @@ impl AppRuntime {
         self.last_tick = Instant::now();
         self.anim_timer_active = true;
         self.sync_living_idle_timer();
+        // Gunakan VSync DwmFlush secara eksklusif (1 frame tepat per VSync, 0 bentrokan double-tick dengan WM_TIMER 16ms!).
+        // Fallback ke SetTimer 16ms HANYA jika thread VSync gagal dibuat.
         if let Some(v) = &self.vsync {
             v.set_active(true);
-        }
-        unsafe {
-            let _ = SetTimer(Some(self.main_hwnd), TIMER_DRAG_TICK_ID, 16, None);
+        } else {
+            unsafe {
+                let _ = SetTimer(Some(self.main_hwnd), TIMER_DRAG_TICK_ID, 16, None);
+            }
         }
     }
 
@@ -817,19 +838,22 @@ impl AppRuntime {
         self.anim_timer_active = false;
         if let Some(v) = &self.vsync {
             v.set_active(false);
-        }
-        unsafe {
-            let _ = KillTimer(Some(self.main_hwnd), TIMER_DRAG_TICK_ID);
+        } else {
+            unsafe {
+                let _ = KillTimer(Some(self.main_hwnd), TIMER_DRAG_TICK_ID);
+            }
         }
         self.sync_living_idle_timer();
+        // Jangan panggil SetProcessWorkingSetSize(-1, -1) saat animasi tutup berakhir agar buka menu berikutnya 0 page-fault stutter;
+        // cukup lepas buffer GPU DXGI ringan saja.
         if !self.state.expanded && !self.state.settings_open && !self.state.palette_open {
-            self.trim_idle_memory();
+            self.dev.trim_idle();
         }
     }
 
-    /// Mengatur pulse organik ringan saat idle:
-    /// - `33 ms` (~30 fps) ketika Garis Cahaya Bloom aktif (memanjang-memendek mengikuti beat lagu & bangun instan <33 ms saat interaksi).
-    /// - `55 ms` (~18 fps) ketika kapsul idle companion hidup (napas rim OLED & eye-tracking kursor).
+    /// Mengatur pulse adaptif super hemat saat idle:
+    /// - `33 ms` (~30 fps) HANYA saat Garis Cahaya Bloom sedang menerima beat/audio aktif; `150 ms` (0 GPU draw!) saat hening.
+    /// - `55 ms` (~18 fps) HANYA saat mata companion bergerak mengejar kursor / berkedip / mengantuk `z`; `160 ms` (0 GPU draw!) saat diam.
     /// - `0% CPU` saat panel terbuka, animasi 60fps aktif, `reduced_motion`, atau keduanya mati.
     fn sync_living_idle_timer(&mut self) {
         let bloom_vis = !self.state.expanded
@@ -844,9 +868,24 @@ impl AppRuntime {
         {
             0
         } else if bloom_vis {
-            BLOOM_BEAT_TICK_MS
+            let bloom_active = self.state.music_playing
+                || self.state.bloom_beat_alpha > 0.004
+                || self.state.bloom_beat_level > 0.004;
+            if bloom_active {
+                BLOOM_BEAT_TICK_MS
+            } else {
+                BLOOM_SILENT_POLL_MS
+            }
         } else if self.state.settings.show_idle_blink && !self.state.music_playing {
-            LIVING_IDLE_TICK_MS
+            let motion_now = self.state.companion.needs_active_idle_render()
+                || self.state.center_eyes.active
+                || self.state.intro_hello.active
+                || self.state.periodic_peek.active;
+            if motion_now {
+                LIVING_IDLE_TICK_MS
+            } else {
+                LIVING_IDLE_DORMANT_MS
+            }
         } else {
             0
         };
@@ -861,6 +900,9 @@ impl AppRuntime {
                         None,
                     );
                 }
+                if !self.living_idle_armed {
+                    self.last_living_tick = Instant::now();
+                }
                 self.living_idle_armed = true;
                 self.living_timer_ms = desired_ms;
             }
@@ -873,17 +915,23 @@ impl AppRuntime {
         }
     }
 
-    fn update_companion_cursor_gaze(&mut self) {
+    fn update_companion_cursor_gaze(&mut self) -> bool {
         let mut pt = POINT::default();
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
-            return;
+            return false;
         }
+        let (lx, ly) = self.last_gaze_cursor_px;
+        if lx != i32::MIN && (pt.x - lx).abs() <= 3 && (pt.y - ly).abs() <= 3 {
+            return false;
+        }
+        self.last_gaze_cursor_px = (pt.x, pt.y);
         let scale = self.scale();
         let notch_cx = (self.home_win_x_dip + MAIN_CANVAS_W_DIP * 0.5) * scale;
         let notch_cy = (self.home_win_y_dip + 18.0) * scale;
         let dx_norm = ((pt.x as f32 - notch_cx) / (480.0 * scale)).clamp(-1.0, 1.0);
         let dy_norm = ((pt.y as f32 - notch_cy) / (440.0 * scale)).clamp(-1.0, 1.0);
         self.state.companion.update_cursor_gaze(dx_norm, dy_norm);
+        true
     }
 
     fn arm_hover_expand_timer(&mut self, delay_ms: u32) {
@@ -989,6 +1037,14 @@ impl AppRuntime {
     }
 
     fn sync_pro_windows(&mut self) {
+        let has_photo_widget = self
+            .state
+            .settings
+            .desktop_widgets
+            .iter()
+            .any(|w| w.kind == DesktopWidgetKind::PhotoGallery);
+        self.sensors
+            .set_pro_flags(self.state.settings.dock_enabled, has_photo_widget);
         self.pro_wins.sync_all(
             &self.dev,
             self.hinstance,
@@ -999,10 +1055,17 @@ impl AppRuntime {
         );
     }
 
-    fn trim_idle_memory(&self) {
+    fn trim_idle_memory(&mut self) {
+        self.last_trim_at = Instant::now();
         self.dev.trim_idle();
         unsafe {
             let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
+
+    fn trim_idle_memory_throttled(&mut self) {
+        if self.last_trim_at.elapsed() >= std::time::Duration::from_secs(45) {
+            self.trim_idle_memory();
         }
     }
 
@@ -2320,6 +2383,33 @@ fn nchittest_lresult(inside: bool) -> LRESULT {
     }
 }
 
+fn hit_area_dirty_rect_px(area: &NotchHitArea, scale: f32) -> Option<RECT> {
+    let shapes = area.region_shapes();
+    if shapes.is_empty() {
+        return None;
+    }
+    let pad = 16.0 * scale;
+    let mut left = f32::MAX;
+    let mut top = f32::MAX;
+    let mut right = f32::MIN;
+    let mut bottom = f32::MIN;
+    for (r, _) in shapes {
+        left = left.min(r.x * scale - pad);
+        top = top.min(r.y * scale - pad);
+        right = right.max(r.right() * scale + pad);
+        bottom = bottom.max(r.bottom() * scale + pad);
+    }
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some(RECT {
+        left: left.floor() as i32,
+        top: top.floor() as i32,
+        right: right.ceil() as i32,
+        bottom: bottom.ceil() as i32,
+    })
+}
+
 fn compute_hit_region_key(area: &NotchHitArea, scale: f32, max_w_px: i32, max_h_px: i32) -> Vec<[i32; 5]> {
     let pad = 2_i32;
     area.region_shapes()
@@ -2346,7 +2436,7 @@ fn apply_hit_region_key(hwnd: HWND, key: &[[i32; 5]]) {
     unsafe {
         if key.is_empty() {
             let empty = CreateRectRgn(0, 0, 0, 0);
-            if !empty.is_invalid() && SetWindowRgn(hwnd, Some(empty), true) == 0 {
+            if !empty.is_invalid() && SetWindowRgn(hwnd, Some(empty), false) == 0 {
                 let _ = DeleteObject(HGDIOBJ(empty.0));
             }
             return;
@@ -2370,7 +2460,7 @@ fn apply_hit_region_key(hwnd: HWND, key: &[[i32; 5]]) {
             }
         }
         if let Some(rgn) = combined {
-            if SetWindowRgn(hwnd, Some(rgn), true) == 0 {
+            if SetWindowRgn(hwnd, Some(rgn), false) == 0 {
                 let _ = DeleteObject(HGDIOBJ(rgn.0));
             }
         }
@@ -2561,11 +2651,14 @@ unsafe extern "system" fn main_wnd_proc(
                 let was_pressing = app.state.drag.is_pressing_or_dragging();
                 if !app.state.expanded && was_pressing {
                     let _ = app.state.on_idle_pointer_up();
+                    if app.state.expanded {
+                        let _ = app.state.tick(10);
+                    }
+                    app.sync_window_position();
+                    app.render_main();
+                    app.wake_animation();
                     app.sensors.set_expanded(app.state.expanded);
                     app.sync_expanded_watchers();
-                    app.sync_window_position();
-                    app.wake_animation();
-                    app.render_main();
                     true
                 } else {
                     was_pressing
@@ -2636,7 +2729,7 @@ unsafe extern "system" fn main_wnd_proc(
                             && !app.state.settings_open
                             && !app.state.palette_open
                         {
-                            app.trim_idle_memory();
+                            app.trim_idle_memory_throttled();
                         }
                     }
                 }
@@ -2730,6 +2823,13 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                     TIMER_LIVING_IDLE_ID => {
                         with_app(|app| {
+                            let now_t = Instant::now();
+                            let dt_ms = now_t
+                                .saturating_duration_since(app.last_living_tick)
+                                .as_millis()
+                                .clamp(16, 250) as u32;
+                            app.last_living_tick = now_t;
+
                             let bloom_vis = !app.state.expanded
                                 && app.state.drag.can_expand_menu()
                                 && app.state.is_bloom_visual_active();
@@ -2743,7 +2843,7 @@ unsafe extern "system" fn main_wnd_proc(
                                 return;
                             }
                             if bloom_vis {
-                                // Bangun instan (<33ms) jika user berinteraksi (mouse/keyboard/klik) saat Auto-Idle Bloom aktif
+                                // Bangun instan jika user berinteraksi (mouse/keyboard/klik) saat Auto-Idle Bloom aktif
                                 if app.state.idle_bloom_active {
                                     let (_, cur_dw) = query_user_input_idle();
                                     if app.bloom_wake_grace_ticks > 0 {
@@ -2757,20 +2857,37 @@ unsafe extern "system" fn main_wnd_proc(
                                         }
                                     }
                                 }
+                                let prev_lvl = app.state.bloom_beat_level;
+                                let prev_a = app.state.bloom_beat_alpha;
                                 let beat_sample = app.sensors.take_live_beat();
-                                app.state.step_bloom_pulse(beat_sample, BLOOM_BEAT_TICK_MS);
-                                app.state.companion.tick_living_ambient(
-                                    BLOOM_BEAT_TICK_MS,
-                                    app.state.settings.reduced_motion,
-                                );
-                                app.render_main();
+                                app.state.step_bloom_pulse(beat_sample, dt_ms);
+                                let bloom_changed = (app.state.bloom_beat_level - prev_lvl).abs()
+                                    > 0.002
+                                    || (app.state.bloom_beat_alpha - prev_a).abs() > 0.002
+                                    || app.state.bloom_beat_alpha > 0.004;
+                                if bloom_changed {
+                                    app.state.companion.tick_living_ambient(
+                                        dt_ms,
+                                        app.state.settings.reduced_motion,
+                                    );
+                                    app.render_main();
+                                }
+                                app.sync_living_idle_timer();
                             } else {
-                                app.update_companion_cursor_gaze();
-                                app.state.companion.tick_living_ambient(
-                                    LIVING_IDLE_TICK_MS,
-                                    app.state.settings.reduced_motion,
-                                );
-                                app.render_main();
+                                let cursor_moved = app.update_companion_cursor_gaze();
+                                let active_motion = cursor_moved
+                                    || app.state.companion.needs_active_idle_render()
+                                    || app.state.center_eyes.active
+                                    || app.state.intro_hello.active
+                                    || app.state.periodic_peek.active;
+                                if active_motion {
+                                    app.state.companion.tick_living_ambient(
+                                        dt_ms,
+                                        app.state.settings.reduced_motion,
+                                    );
+                                    app.render_main();
+                                }
+                                app.sync_living_idle_timer();
                             }
                         });
                         return LRESULT(0);
@@ -2784,11 +2901,12 @@ unsafe extern "system" fn main_wnd_proc(
                             {
                                 app.state.on_hover_intent_ready();
                                 if app.state.expanded {
+                                    let _ = app.state.tick(10);
+                                    app.sync_window_position();
+                                    app.render_main();
+                                    app.wake_animation();
                                     app.sensors.set_expanded(true);
                                     app.sync_expanded_watchers();
-                                    app.sync_window_position();
-                                    app.wake_animation();
-                                    app.render_main();
                                 }
                             }
                         });
@@ -2804,11 +2922,12 @@ unsafe extern "system" fn main_wnd_proc(
                                 && !app.cursor_in_main_hit_area()
                             {
                                 app.state.on_hover_leave();
+                                let _ = app.state.tick(10);
+                                app.sync_window_position();
+                                app.render_main();
+                                app.wake_animation();
                                 app.sensors.set_expanded(app.state.expanded);
                                 app.sync_expanded_watchers();
-                                app.sync_window_position();
-                                app.wake_animation();
-                                app.render_main();
                             }
                         });
                         return LRESULT(0);
@@ -2832,11 +2951,12 @@ unsafe extern "system" fn main_wnd_proc(
                                 if !app.cursor_in_secondary_window() {
                                     app.outside_hover_ticks = 0;
                                     app.state.on_outside_click();
+                                    let _ = app.state.tick(10);
+                                    app.sync_window_position();
+                                    app.render_main();
+                                    app.wake_animation();
                                     app.sensors.set_expanded(app.state.expanded);
                                     app.sync_expanded_watchers();
-                                    app.sync_window_position();
-                                    app.wake_animation();
-                                    app.render_main();
                                 }
                                 return;
                             }
@@ -2860,11 +2980,14 @@ unsafe extern "system" fn main_wnd_proc(
                 }
             }
             with_app(|app| {
+                if !app.anim_timer_active {
+                    return;
+                }
                 let now = Instant::now();
                 let dt_ms = now
                     .saturating_duration_since(app.last_tick)
                     .as_millis()
-                    .clamp(1, 64) as u32;
+                    .clamp(4, 34) as u32;
                 app.last_tick = now;
                 if !app.state.expanded {
                     if app.state.is_bloom_visual_active() {
@@ -2949,6 +3072,7 @@ unsafe extern "system" fn main_wnd_proc(
                 let scale = app.scale();
                 let x_px = ((app.home_win_x_dip + ox) * scale).round() as i32;
                 let y_px = ((app.home_win_y_dip + oy) * scale).round() as i32;
+                app.last_win_pos_px = Some((x_px, y_px));
                 let _ = SetWindowPos(
                     hwnd,
                     None,

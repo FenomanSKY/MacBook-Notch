@@ -1,8 +1,9 @@
-// [Diubah oleh Gemini - 2026-12-08] Surface DirectComposition live (HWND) & Offscreen WARP untuk visual QA headless
+// [Diubah oleh Gemini - 2026-12-12] Surface DirectComposition live (HWND) + Present1 Dirty-Rect hemat bandwidth GPU/DWM (union 2-frame bebas ghosting) & Offscreen WARP QA
 
 use crate::device::GraphicsDevice;
+use std::cell::Cell;
 use windows::core::{Error, Interface, Result};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
@@ -17,8 +18,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGISurface, IDXGISwapChain1, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGISurface, IDXGISwapChain1, DXGI_PRESENT, DXGI_PRESENT_PARAMETERS, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 /// Surface DirectComposition premultiplied-alpha yang menempel langsung pada jendela Win32.
@@ -30,6 +31,9 @@ pub struct LiveSurface {
     pub target_bitmap: ID2D1Bitmap1,
     _dcomp_target: IDCompositionTarget,
     _dcomp_visual: IDCompositionVisual,
+    first_present_done: Cell<bool>,
+    prev1_dirty_px: Cell<Option<RECT>>,
+    prev2_dirty_px: Cell<Option<RECT>>,
 }
 
 impl LiveSurface {
@@ -82,6 +86,9 @@ impl LiveSurface {
             target_bitmap,
             _dcomp_target: dcomp_target,
             _dcomp_visual: dcomp_visual,
+            first_present_done: Cell::new(false),
+            prev1_dirty_px: Cell::new(None),
+            prev2_dirty_px: Cell::new(None),
         })
     }
 
@@ -114,6 +121,9 @@ impl LiveSurface {
         self.width_px = w;
         self.height_px = h;
         self.dpi = dpi;
+        self.first_present_done.set(false);
+        self.prev1_dirty_px.set(None);
+        self.prev2_dirty_px.set(None);
         Ok(())
     }
 
@@ -126,12 +136,84 @@ impl LiveSurface {
     }
 
     pub fn end_draw_and_present(&self, dev: &GraphicsDevice) -> Result<()> {
+        self.end_draw_and_present_dirty(dev, None)
+    }
+
+    /// Mengakhiri draw Direct2D dan mem-present hanya area `dirty_px` (di-union dengan 2 frame terakhir
+    /// untuk double-buffered `FLIP_SEQUENTIAL` sehingga 0 ghosting & DWM hanya menyalin sebagian kecil piksel saat idle).
+    pub fn end_draw_and_present_dirty(
+        &self,
+        dev: &GraphicsDevice,
+        dirty_px: Option<RECT>,
+    ) -> Result<()> {
         unsafe {
             dev.d2d_context.EndDraw(None, None)?;
-            self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+        }
+        let clamped = dirty_px.and_then(|r| clamp_dirty_rect(r, self.width_px as i32, self.height_px as i32));
+        if !self.first_present_done.get() || clamped.is_none() {
+            unsafe {
+                self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+            }
+            self.first_present_done.set(true);
+            self.prev2_dirty_px.set(self.prev1_dirty_px.get());
+            self.prev1_dirty_px.set(clamped);
+            return Ok(());
+        }
+        let cur = clamped.unwrap();
+        let merged = union_dirty_rects(self.prev2_dirty_px.get(), self.prev1_dirty_px.get(), cur);
+        self.prev2_dirty_px.set(self.prev1_dirty_px.get());
+        self.prev1_dirty_px.set(Some(cur));
+
+        let total_area = (self.width_px as i64) * (self.height_px as i64);
+        let dirty_area = ((merged.right - merged.left) as i64) * ((merged.bottom - merged.top) as i64);
+        if dirty_area <= 0 || dirty_area * 4 >= total_area * 3 {
+            unsafe {
+                self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+            }
+        } else {
+            let mut rects = [merged];
+            let params = DXGI_PRESENT_PARAMETERS {
+                DirtyRectsCount: 1,
+                pDirtyRects: rects.as_mut_ptr(),
+                pScrollRect: std::ptr::null_mut(),
+                pScrollOffset: std::ptr::null_mut(),
+            };
+            unsafe {
+                self.swap_chain
+                    .Present1(0, DXGI_PRESENT(0), &params)
+                    .ok()?;
+            }
         }
         Ok(())
     }
+}
+
+pub fn clamp_dirty_rect(r: RECT, max_w: i32, max_h: i32) -> Option<RECT> {
+    let left = r.left.clamp(0, max_w);
+    let top = r.top.clamp(0, max_h);
+    let right = r.right.clamp(0, max_w);
+    let bottom = r.bottom.clamp(0, max_h);
+    if right > left && bottom > top {
+        Some(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    } else {
+        None
+    }
+}
+
+pub fn union_dirty_rects(a: Option<RECT>, b: Option<RECT>, c: RECT) -> RECT {
+    let mut out = c;
+    for opt in [a, b].into_iter().flatten() {
+        out.left = out.left.min(opt.left);
+        out.top = out.top.min(opt.top);
+        out.right = out.right.max(opt.right);
+        out.bottom = out.bottom.max(opt.bottom);
+    }
+    out
 }
 
 /// Surface offscreen D3D11 (biasanya WARP) untuk merender frame headless dan membaca piksel BGRA.
@@ -293,5 +375,53 @@ fn create_dummy_bitmap(dev: &GraphicsDevice) -> Result<ID2D1Bitmap1> {
             0,
             &props,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_rect_union_covers_double_buffered_previous_frames() {
+        let f0 = RECT {
+            left: 400,
+            top: 0,
+            right: 760,
+            bottom: 64,
+        };
+        let f1 = RECT {
+            left: 320,
+            top: 0,
+            right: 840,
+            bottom: 72,
+        };
+        let f2 = RECT {
+            left: 440,
+            top: 0,
+            right: 720,
+            bottom: 58,
+        };
+        let merged = union_dirty_rects(Some(f0), Some(f1), f2);
+        assert_eq!(merged.left, 320);
+        assert_eq!(merged.top, 0);
+        assert_eq!(merged.right, 840);
+        assert_eq!(merged.bottom, 72);
+
+        let clamped = clamp_dirty_rect(
+            RECT {
+                left: -20,
+                top: -5,
+                right: 2000,
+                bottom: 500,
+            },
+            1260,
+            465,
+        )
+        .expect("clamped rect valid");
+        assert_eq!(clamped.left, 0);
+        assert_eq!(clamped.top, 0);
+        assert_eq!(clamped.right, 1260);
+        assert_eq!(clamped.bottom, 465);
     }
 }

@@ -90,7 +90,7 @@ pub fn render_notch_frame(
     canvas.clear_transparent();
 
     let t = state.expand_spring.value;
-    let settled_idle = !state.expanded && t <= 0.012;
+    let settled_idle = !state.expanded && t <= 0.008 && state.expand_spring.velocity.abs() < 0.025;
     let settled_expanded = state.expanded
         && (t - 1.0).abs() <= 0.008
         && state.expand_spring.velocity.abs() < 0.025;
@@ -107,7 +107,7 @@ pub fn render_notch_frame(
         };
     }
 
-    // --- Transisi GPU Dynamic Island Morph (Buka & Tutup super halus, 0 snap/teleport) ---
+    // --- Transisi GPU Dynamic Island Morph (Buka & Tutup 60-120Hz mulus, 0 snap, 0 SetWindowRgn thrash) ---
     let live_wings = state.music_playing || state.cam_active || state.mic_active;
     let shape = state.settings.effective_shape();
     let (idle_rect, idle_r) = if shape == NotchShape::Minimal || state.idle_bloom_active {
@@ -141,11 +141,12 @@ pub fn render_notch_frame(
     );
     canvas.fill_rounded_rect(cur_shell, cur_r, palette.shell_bg);
 
-    // 2. Konten Idle memudar cepat di awal bukaan (t: 0.0 -> 0.36) di dalam masker cangkang
-    if t_clamped < 0.36 {
-        let idle_alpha = (1.0 - t_clamped / 0.36).clamp(0.0, 1.0);
-        let idle_sx = (cur_w / idle_rect.w.max(24.0)).clamp(0.88, 1.18);
-        let idle_sy = (cur_h / idle_rect.h.max(8.0)).clamp(0.88, 1.15);
+    // 2. Konten Idle memudar mulus di awal bukaan / masuk lembut di akhir penutupan (t: 0.0 -> 0.28)
+    if t_clamped < 0.28 {
+        let u = (1.0 - t_clamped / 0.28).clamp(0.0, 1.0);
+        let idle_alpha = u * u * (3.0 - 2.0 * u);
+        let idle_sx = (cur_w / idle_rect.w.max(24.0)).clamp(0.90, 1.12);
+        let idle_sy = (cur_h / idle_rect.h.max(8.0)).clamp(0.90, 1.10);
         canvas.with_morph_layer(
             cur_shell,
             cur_r,
@@ -161,12 +162,11 @@ pub fn render_notch_frame(
     }
 
     // 3. Konten Menu Expanded muncul mulus & ikut memekar proporsional bersama cangkang (tanpa huruf terpotong di tepi!)
-    if t_clamped > 0.22 {
-        let raw_a = ((t_clamped - 0.22) / 0.56).clamp(0.0, 1.0);
+    if t_clamped > 0.20 {
+        let raw_a = ((t_clamped - 0.20) / 0.54).clamp(0.0, 1.0);
         let content_alpha = raw_a * raw_a * (3.0 - 2.0 * raw_a);
         let ratio_x = (cur_w / exp_geo.shell.w.max(1.0)).clamp(0.45, 1.05);
         let ratio_y = (cur_h / exp_geo.shell.h.max(1.0)).clamp(0.32, 1.05);
-        // Gunakan skala seragam mendekati rasio cangkang agar tipografi tidak gepeng sekaligus tetap pas di dalam cangkang
         let fit_s = ratio_x.min(ratio_y * 1.18).clamp(0.48, 1.04);
         let sx = (ratio_x * 0.96 + 0.04 * t_shell).clamp(0.50, 1.04);
         let sy = (fit_s * 0.35 + ratio_y * 0.65).clamp(0.42, 1.04);
@@ -205,9 +205,11 @@ pub fn render_notch_frame(
         );
     }
 
+    // Kunci wilayah Win32 (`SetWindowRgn`) ke target final `exp_geo.shell` selama morph berjalan
+    // sehingga 0 panggilan `SetWindowRgn` di tengah animasi (menghilangkan 100% stutter DWM di awal buka & saat tutup!).
     NotchHitArea::Expanded {
-        shell: cur_shell,
-        corner_radius: cur_r,
+        shell: exp_geo.shell,
+        corner_radius: exp_geo.corner_radius,
     }
 }
 

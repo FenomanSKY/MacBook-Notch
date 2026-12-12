@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-12] Kanal lock-free BeatLoopback WASAPI 30Hz (bass + onset beat + energi pita lebar identik Glass Island) + fallback MasterPeakMeter, 0% beban saat hening
+// [Diubah oleh Gemini - 2026-12-12] Lazy/on-demand sensor polling (hemat CPU/RAM/Handle saat idle) + Kanal lock-free BeatLoopback WASAPI 30Hz identik Glass Island
 
 use crate::audio_synth::SoundEngine;
 use crate::audio_win::{sample_audio_sessions, toggle_mute_pid, MasterPeakMeter};
@@ -86,6 +86,8 @@ pub struct SensorHub {
     latest: Arc<Mutex<Option<SensorSnapshot>>>,
     expanded_flag: Arc<AtomicBool>,
     bloom_mode_flag: Arc<AtomicBool>,
+    dock_active_flag: Arc<AtomicBool>,
+    photo_widget_flag: Arc<AtomicBool>,
     live_beat: Arc<SharedBeatState>,
     join: Option<JoinHandle<()>>,
 }
@@ -96,18 +98,31 @@ impl SensorHub {
         let latest = Arc::new(Mutex::new(None));
         let expanded_flag = Arc::new(AtomicBool::new(false));
         let bloom_mode_flag = Arc::new(AtomicBool::new(false));
+        let dock_active_flag = Arc::new(AtomicBool::new(false));
+        let photo_widget_flag = Arc::new(AtomicBool::new(false));
         let live_beat = Arc::new(SharedBeatState::new());
 
         let hwnd_raw = target_hwnd.0 as usize;
         let latest_bg = Arc::clone(&latest);
         let expanded_bg = Arc::clone(&expanded_flag);
         let bloom_bg = Arc::clone(&bloom_mode_flag);
+        let dock_bg = Arc::clone(&dock_active_flag);
+        let photo_bg = Arc::clone(&photo_widget_flag);
         let beat_bg = Arc::clone(&live_beat);
 
         let join = thread::Builder::new()
             .name("notch-sensors".to_string())
             .spawn(move || {
-                run_worker(hwnd_raw, cmd_rx, latest_bg, expanded_bg, bloom_bg, beat_bg);
+                run_worker(
+                    hwnd_raw,
+                    cmd_rx,
+                    latest_bg,
+                    expanded_bg,
+                    bloom_bg,
+                    dock_bg,
+                    photo_bg,
+                    beat_bg,
+                );
             })
             .ok();
 
@@ -116,6 +131,8 @@ impl SensorHub {
             latest,
             expanded_flag,
             bloom_mode_flag,
+            dock_active_flag,
+            photo_widget_flag,
             live_beat,
             join,
         }
@@ -126,6 +143,13 @@ impl SensorHub {
         if expanded && !prev {
             let _ = self.cmd_tx.send(SensorCommand::RefreshNow);
         }
+    }
+
+    /// Memberi tahu sensor hub fitur Pro mana yang benar-benar aktif agar polling berat (foto, recycle bin, profil browser) 100% mati saat tidak dipakai.
+    pub fn set_pro_flags(&self, dock_active: bool, photo_widget_active: bool) {
+        self.dock_active_flag.store(dock_active, Ordering::Relaxed);
+        self.photo_widget_flag
+            .store(photo_widget_active, Ordering::Relaxed);
     }
 
     /// Memberi tahu sensor hub apakah mode visual Garis Bloom sedang tampil agar WASAPI Loopback dipantau real-time 30 Hz.
@@ -165,12 +189,15 @@ impl Drop for SensorHub {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_worker(
     hwnd_raw: usize,
     cmd_rx: Receiver<SensorCommand>,
     latest: Arc<Mutex<Option<SensorSnapshot>>>,
     expanded_flag: Arc<AtomicBool>,
     bloom_mode_flag: Arc<AtomicBool>,
+    dock_active_flag: Arc<AtomicBool>,
+    photo_widget_flag: Arc<AtomicBool>,
     live_beat: Arc<SharedBeatState>,
 ) {
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
@@ -196,12 +223,14 @@ fn run_worker(
     let mut guard_doc = GuardDoc::load_or_default(&GuardDoc::default_path(), now_ms(), &today_str);
     let mut screen_time_enabled = true;
 
-    let mut last_tokens_at = Instant::now() - Duration::from_secs(60);
+    let mut last_tokens_at = Instant::now() - Duration::from_secs(300);
+    let mut tokens_ever_scanned = false;
     let tokens_async_busy = Arc::new(AtomicBool::new(false));
     let tokens_async_val = Arc::new(Mutex::new(crate::tokens_win::AiTokenTotals::default()));
     let mut last_downloads_at = Instant::now() - Duration::from_secs(60);
     let mut cached_downloads = Vec::new();
-    let mut last_launcher_at = Instant::now() - Duration::from_secs(300);
+    let mut last_launcher_at = Instant::now() - Duration::from_secs(3600);
+    let mut launcher_force_refresh = false;
     let launcher_async_busy = Arc::new(AtomicBool::new(false));
     let launcher_async_val: Arc<Mutex<Option<Vec<notch_core::navigation::LauncherAppItem>>>> =
         Arc::new(Mutex::new(None));
@@ -214,6 +243,7 @@ fn run_worker(
     let mut dock_pinned_list: Vec<String> = Vec::new();
     let mut topbar_polling_active = false;
     let mut last_pro_extras_at = Instant::now() - Duration::from_secs(300);
+    let mut last_photo_at = Instant::now() - Duration::from_secs(300);
     let mut ai_key_cached = has_saved_ai_key();
     let mut pending_memo_saved: Option<String> = None;
 
@@ -280,12 +310,11 @@ fn run_worker(
         };
         let beat_level = session_peak.max(master_peak_now);
 
-        // Pindai token AI di thread latar terpisah (non-blocking) agar berkas .jsonl besar
-        // tidak pernah menghambat notifikasi Windows, beat audio, media, atau Focus Guard!
-        if (last_tokens_at.elapsed() >= Duration::from_secs(60)
-            || (expanded && last_tokens_at.elapsed() >= Duration::from_secs(12)))
-            && !tokens_async_busy.swap(true, Ordering::AcqRel)
-        {
+        // Pindai token AI secara lazy (1x saat panel dibuka pertama kali, lalu maks 1x/90 dtk saat panel terbuka — 0% beban saat idle tertutup!)
+        let should_scan_tokens =
+            expanded && (!tokens_ever_scanned || last_tokens_at.elapsed() >= Duration::from_secs(90));
+        if should_scan_tokens && !tokens_async_busy.swap(true, Ordering::AcqRel) {
+            tokens_ever_scanned = true;
             last_tokens_at = Instant::now();
             let busy_bg = Arc::clone(&tokens_async_busy);
             let val_bg = Arc::clone(&tokens_async_val);
@@ -305,7 +334,7 @@ fn run_worker(
             .map(|g| *g)
             .unwrap_or_default();
 
-        if last_downloads_at.elapsed() >= Duration::from_secs(8)
+        if last_downloads_at.elapsed() >= Duration::from_secs(25)
             || (expanded && last_downloads_at.elapsed() >= Duration::from_secs(2))
         {
             cached_downloads = scan_user_downloads();
@@ -317,13 +346,14 @@ fn run_worker(
             last_clip_text = txt.clone();
         }
 
-        // Focus Guard + Screen Time aktif terus di latar (ringan, throttled UIA)
+        // Focus Guard + Screen Time aktif terus di latar (ringan, cache 0-alokasi & throttled UIA)
         let guard_upd = guard_mon.sample(&guard_doc, screen_time_enabled);
 
-        // Launcher Start Menu + Desktop dipindai non-blocking di thread terpisah (0 hambatan startup!)
-        if last_launcher_at.elapsed() >= Duration::from_secs(300)
-            && !launcher_async_busy.swap(true, Ordering::AcqRel)
-        {
+        // Launcher Start Menu + Desktop dipindai lazy hanya saat panel dibuka / diminta (maks 1x per 30 menit — 0 ekstraksi HICON saat idle!)
+        let should_scan_launcher = launcher_force_refresh
+            || (expanded && last_launcher_at.elapsed() >= Duration::from_secs(1_800));
+        if should_scan_launcher && !launcher_async_busy.swap(true, Ordering::AcqRel) {
+            launcher_force_refresh = false;
             last_launcher_at = Instant::now();
             let busy_bg = Arc::clone(&launcher_async_busy);
             let val_bg = Arc::clone(&launcher_async_val);
@@ -342,8 +372,9 @@ fn run_worker(
             .ok()
             .and_then(|mut g| g.take());
 
-        // Dock items disegarkan saat Dock diaktifkan atau panel terbuka
-        let dock_items = if (dock_polling_active || expanded)
+        // Dock items disegarkan hanya saat Dock aktif atau panel terbuka
+        let dock_on = dock_polling_active || dock_active_flag.load(Ordering::Relaxed);
+        let dock_items = if (dock_on || expanded)
             && last_dock_at.elapsed() >= Duration::from_secs(3)
         {
             last_dock_at = Instant::now();
@@ -352,22 +383,31 @@ fn run_worker(
             None
         };
 
-        // Ekstra Windows Pro (Downloads Stack, Recycle Bin, Profil Browser, Photo Gallery) tiap 20 detik
-        let (dock_downloads_entries, recycle_bin_stats, browser_profiles, widget_photo) =
-            if last_pro_extras_at.elapsed() >= Duration::from_secs(20) {
+        // Ekstra Windows Pro (Downloads Stack, Recycle Bin, Profil Browser) HANYA dipindai saat Dock aktif atau panel terbuka!
+        let (dock_downloads_entries, recycle_bin_stats, browser_profiles) =
+            if (dock_on || expanded) && last_pro_extras_at.elapsed() >= Duration::from_secs(30) {
                 last_pro_extras_at = Instant::now();
                 (
                     Some(list_recent_downloads(8)),
                     Some(query_recycle_bin()),
                     Some(read_browser_profile_badges()),
-                    load_latest_user_photo_bgra(240),
                 )
             } else {
-                (None, None, None, None)
+                (None, None, None)
             };
 
-        // WhatsApp incoming call detector tiap 5 detik (hemat EnumWindows saat idle)
-        let wa_caller = if last_wa_at.elapsed() >= Duration::from_secs(5) {
+        // Photo Gallery Widget (WinRT BitmapDecoder) HANYA dipindai jika widget Foto benar-benar diaktifkan user!
+        let widget_photo = if photo_widget_flag.load(Ordering::Relaxed)
+            && last_photo_at.elapsed() >= Duration::from_secs(120)
+        {
+            last_photo_at = Instant::now();
+            load_latest_user_photo_bgra(240)
+        } else {
+            None
+        };
+
+        // WhatsApp incoming call detector tiap 8 detik (hemat EnumWindows saat idle)
+        let wa_caller = if last_wa_at.elapsed() >= Duration::from_secs(8) {
             last_wa_at = Instant::now();
             detect_whatsapp_incoming_call()
         } else {
@@ -463,7 +503,7 @@ fn run_worker(
         let sleep_dur = if expanded || guard_upd.locked_remaining_secs > 0 {
             Duration::from_millis(1_200)
         } else if guard_doc.blocker.enabled {
-            Duration::from_millis(2_500)
+            Duration::from_millis(3_000)
         } else {
             Duration::from_secs(4)
         };
@@ -596,6 +636,7 @@ fn run_worker(
             }) => {
                 guard_doc = *doc;
                 screen_time_enabled = st;
+                guard_mon.invalidate_config();
             }
             Ok(SensorCommand::InstallGuardHelper(cfg_path)) => {
                 match trigger_install_guard_helper(&cfg_path) {
@@ -610,6 +651,7 @@ fn run_worker(
             }
             Ok(SensorCommand::SyncGuardHosts) => {
                 let ok = trigger_sync_hosts_via_task();
+                guard_mon.invalidate_config();
                 pending_toast = Some(if ok {
                     "Daftar blokir hosts disinkronkan".to_string()
                 } else {
@@ -811,7 +853,7 @@ fn run_worker(
                 }
             }
             Ok(SensorCommand::RefreshLauncherApps) => {
-                last_launcher_at = Instant::now() - Duration::from_secs(600);
+                launcher_force_refresh = true;
             }
             Ok(SensorCommand::SetTopBarPolling(on)) => {
                 topbar_polling_active = on;
@@ -839,6 +881,7 @@ fn run_worker(
             }
             Ok(SensorCommand::RefreshProExtras) => {
                 last_pro_extras_at = Instant::now() - Duration::from_secs(300);
+                last_photo_at = Instant::now() - Duration::from_secs(300);
             }
             Ok(SensorCommand::EmptyRecycleBin) => {
                 if empty_recycle_bin() {

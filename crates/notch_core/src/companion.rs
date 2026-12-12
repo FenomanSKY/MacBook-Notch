@@ -624,6 +624,33 @@ impl CompanionState {
         let lerp = (1.0 - (-dt_s * 7.5).exp()).clamp(0.06, 0.48);
         self.gaze_x += (tx - self.gaze_x) * lerp;
         self.gaze_y += (ty - self.gaze_y) * lerp;
+        if (tx - self.gaze_x).abs() <= 0.025 {
+            self.gaze_x = tx;
+        }
+        if (ty - self.gaze_y).abs() <= 0.025 {
+            self.gaze_y = ty;
+        }
+    }
+
+    /// Mengembalikan `true` hanya ketika ada gerak visual aktif di kapsul idle (mata mengejar kursor,
+    /// sedang berkedip, loncatan ceria, efek scroll, partikel tidur `z`, atau notifikasi aktif).
+    /// Ketika kursor berhenti & mata tenang, mengembalikan `false` agar UI berhenti merender GPU 18 FPS (~0% CPU/GPU).
+    pub fn needs_active_idle_render(&self) -> bool {
+        if self.blink_anim_ms > 0
+            || self.happy_bounce_ms > 0
+            || self.wake_surprise_ms > 0
+            || self.scroll_kick_y.abs() > 0.03
+            || self.drowsy_level >= 0.45
+            || self.speech.is_some()
+        {
+            return true;
+        }
+        let (tx, ty) = if self.activity == ActivityContext::Meeting {
+            (0.0, 0.4)
+        } else {
+            (self.target_gaze_x, self.target_gaze_y)
+        };
+        (tx - self.gaze_x).abs() > 0.025 || (ty - self.gaze_y).abs() > 0.025
     }
 
     /// Menutup notifikasi aktif (mis. saat pengguna mengklik kapsul); mengembalikan halaman tujuan bila ada.
@@ -1369,5 +1396,26 @@ mod tests {
         st.trigger_windows_notif_with_brand("Chrome", "Chrome", "Unduhan Selesai", "laporan.pdf");
         let sp3 = st.speech.as_ref().expect("speech aktif");
         assert_eq!(sp3.custom_accent_hex, Some(0x4285F4));
+    }
+
+    #[test]
+    fn idle_render_goes_dormant_when_cursor_stops_and_wakes_on_motion() {
+        let time = NaiveTime::from_hms_opt(11, 0, 0).unwrap();
+        let mut st = CompanionState::new(false, time, Language::Id);
+        // Awalnya diam tanpa target gerak -> hemat CPU/GPU (false)
+        assert!(!st.needs_active_idle_render());
+
+        // Saat kursor berpindah -> wajib aktif mengejar kursor (true)
+        st.update_cursor_gaze(0.85, 0.45);
+        assert!(st.needs_active_idle_render());
+
+        // Setelah beberapa tick (~1.2 dtk), mata tiba di target & kembali tidur hemat daya (false)
+        for _ in 0..24 {
+            st.tick_living_ambient(55, false);
+        }
+        assert!(
+            !st.needs_active_idle_render(),
+            "Setelah gaze mencapai target, idle render harus berhenti agar GPU 0%"
+        );
     }
 }

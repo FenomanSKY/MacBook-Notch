@@ -1,6 +1,6 @@
 // [Diubah oleh Gemini - 2026-12-12] Fasade gambar Direct2D 1 + DirectWrite (+ Garis Bloom GPU identik Glass Island: radial halo + 7-stop filament + equalizer beat bar)
 
-use crate::device::GraphicsDevice;
+use crate::device::{BitmapCacheKey, GraphicsDevice, TextFormatKey};
 use notch_core::dock::BgraBitmap;
 use notch_core::layout::RectF;
 use notch_core::theme::Rgba;
@@ -86,12 +86,19 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Mengembalikan solid brush Direct2D yang dipakai ulang (`SetColor`) — 0 alokasi COM per draw call!
     pub fn brush(&self, color: Rgba) -> Result<ID2D1SolidColorBrush> {
-        unsafe {
-            self.dev
-                .d2d_context
-                .CreateSolidColorBrush(&to_d2d_color(color), None)
+        let d2d_col = to_d2d_color(color);
+        let mut slot = self.dev.cached_solid_brush.borrow_mut();
+        if let Some(existing) = slot.as_ref() {
+            unsafe {
+                existing.SetColor(&d2d_col);
+            }
+            return Ok(existing.clone());
         }
+        let created = unsafe { self.dev.d2d_context.CreateSolidColorBrush(&d2d_col, None)? };
+        *slot = Some(created.clone());
+        Ok(created)
     }
 
     pub fn fill_rounded_rect(&self, rect: RectF, radius: f32, color: Rgba) {
@@ -172,7 +179,8 @@ impl<'a> Canvas<'a> {
         self.draw_raw_bgra_clipped(bmp.width, bmp.height, &bmp.pixels, dest, corner_radius)
     }
 
-    /// Menggambar piksel BGRA8 mentah (termasuk tangkapan layar penuh untuk Snip & Color Loupe).
+    /// Menggambar piksel BGRA8 mentah (termasuk tangkapan layar penuh untuk Snip & Color Loupe),
+    /// dengan cache `ID2D1Bitmap1` VRAM untuk ikon & sampul album berukuran kecil/sedang (<= 512px).
     pub fn draw_raw_bgra_clipped(
         &self,
         width: u32,
@@ -185,26 +193,78 @@ impl<'a> Canvas<'a> {
         if width == 0 || height == 0 || pixels.len() < expected {
             return false;
         }
-        let props = D2D1_BITMAP_PROPERTIES1 {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-            colorContext: std::mem::ManuallyDrop::new(None),
+        let cacheable = width <= 512 && height <= 512;
+        let cache_key = if cacheable {
+            let n = expected;
+            let sample_hash = ((pixels[0] as u64) << 48)
+                ^ ((pixels[n / 3] as u64) << 32)
+                ^ ((pixels[(n * 2) / 3] as u64) << 16)
+                ^ (pixels[n - 1] as u64);
+            Some(BitmapCacheKey {
+                ptr: pixels.as_ptr() as usize,
+                len: expected,
+                width,
+                height,
+                sample_hash,
+            })
+        } else {
+            None
         };
-        let d2d_bmp = unsafe {
-            self.dev.d2d_context.CreateBitmap(
-                D2D_SIZE_U { width, height },
-                Some(pixels.as_ptr().cast()),
-                width * 4,
-                &props,
-            )
-        };
-        let Ok(d2d_bmp) = d2d_bmp else {
-            return false;
+
+        let d2d_bmp = if let Some(key) = cache_key {
+            let cached_hit = self.dev.cached_bitmaps.borrow().get(&key).cloned();
+            if let Some(hit) = cached_hit {
+                hit
+            } else {
+                let props = D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                    colorContext: std::mem::ManuallyDrop::new(None),
+                };
+                let Ok(created) = (unsafe {
+                    self.dev.d2d_context.CreateBitmap(
+                        D2D_SIZE_U { width, height },
+                        Some(pixels.as_ptr().cast()),
+                        width * 4,
+                        &props,
+                    )
+                }) else {
+                    return false;
+                };
+                let mut cache = self.dev.cached_bitmaps.borrow_mut();
+                if cache.len() >= 48 {
+                    cache.clear();
+                }
+                cache.insert(key, created.clone());
+                created
+            }
+        } else {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            let Ok(created) = (unsafe {
+                self.dev.d2d_context.CreateBitmap(
+                    D2D_SIZE_U { width, height },
+                    Some(pixels.as_ptr().cast()),
+                    width * 4,
+                    &props,
+                )
+            }) else {
+                return false;
+            };
+            created
         };
         let dst_rect = to_d2d_rect(dest);
         if corner_radius > 0.5 {
@@ -1036,13 +1096,28 @@ impl<'a> Canvas<'a> {
         if text.is_empty() || rect.w <= 1.0 || rect.h <= 1.0 {
             return;
         }
-        let dwrite_weight = match weight {
-            TextWeight::Regular => DWRITE_FONT_WEIGHT_REGULAR,
-            TextWeight::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
-            TextWeight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            TextWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
+        let (weight_key, dwrite_weight) = match weight {
+            TextWeight::Regular => (0u8, DWRITE_FONT_WEIGHT_REGULAR),
+            TextWeight::Medium => (1u8, DWRITE_FONT_WEIGHT_MEDIUM),
+            TextWeight::SemiBold => (2u8, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+            TextWeight::Bold => (3u8, DWRITE_FONT_WEIGHT_BOLD),
         };
-        let Ok(format) = self.create_text_format("Segoe UI", dwrite_weight, size_dip, align, center_v) else {
+        let align_key = match align {
+            TextAlign::Left => 0u8,
+            TextAlign::Center => 1u8,
+            TextAlign::Right => 2u8,
+        };
+        let size_clamped = size_dip.max(8.0);
+        let fmt_key = TextFormatKey {
+            weight: weight_key,
+            size_tenths: (size_clamped * 10.0).round() as u16,
+            align: align_key,
+            center_v,
+            rtl: self.rtl,
+        };
+        let Ok(format) =
+            self.get_or_create_text_format(fmt_key, "Segoe UI", dwrite_weight, size_clamped, align, center_v)
+        else {
             return;
         };
         let Ok(brush) = self.brush(color) else {
@@ -1059,6 +1134,28 @@ impl<'a> Canvas<'a> {
                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
             );
         }
+    }
+
+    fn get_or_create_text_format(
+        &self,
+        key: TextFormatKey,
+        family: &str,
+        weight: DWRITE_FONT_WEIGHT,
+        size_dip: f32,
+        align: TextAlign,
+        center_v: bool,
+    ) -> Result<windows::Win32::Graphics::DirectWrite::IDWriteTextFormat> {
+        let cached_hit = self.dev.cached_text_formats.borrow().get(&key).cloned();
+        if let Some(cached) = cached_hit {
+            return Ok(cached);
+        }
+        let created = self.create_text_format(family, weight, size_dip, align, center_v)?;
+        let mut cache = self.dev.cached_text_formats.borrow_mut();
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(key, created.clone());
+        Ok(created)
     }
 
     fn create_text_format(
@@ -1115,12 +1212,18 @@ impl<'a> Canvas<'a> {
     }
 
     fn round_stroke_style(&self) -> Result<windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle> {
+        let mut slot = self.dev.cached_round_stroke.borrow_mut();
+        if let Some(existing) = slot.as_ref() {
+            return Ok(existing.clone());
+        }
         let props = D2D1_STROKE_STYLE_PROPERTIES {
             startCap: D2D1_CAP_STYLE_ROUND,
             endCap: D2D1_CAP_STYLE_ROUND,
             ..Default::default()
         };
-        unsafe { ID2D1Factory::CreateStrokeStyle(&self.dev.d2d_factory, &props, None) }
+        let created = unsafe { ID2D1Factory::CreateStrokeStyle(&self.dev.d2d_factory, &props, None)? };
+        *slot = Some(created.clone());
+        Ok(created)
     }
 }
 
@@ -1139,5 +1242,31 @@ pub fn to_d2d_rect(r: RectF) -> D2D_RECT_F {
         top: r.y,
         right: r.right(),
         bottom: r.bottom(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::OffscreenSurface;
+
+    #[test]
+    fn cached_small_bitmap_draws_without_refcell_reborrow_panic() {
+        let dev = GraphicsDevice::new_headless_warp().expect("WARP device");
+        let surface = OffscreenSurface::new(&dev, 160, 160, 96.0).expect("offscreen surface");
+        let bmp = BgraBitmap {
+            width: 64,
+            height: 64,
+            pixels: vec![0x80u8; 64 * 64 * 4],
+        };
+
+        surface.begin_draw(&dev);
+        let canvas = Canvas::new(&dev, false);
+        // Miss pertama: harus insert ke cached_bitmaps tanpa panic `RefCell already borrowed`
+        assert!(canvas.draw_bgra_bitmap(&bmp, RectF::new(10.0, 10.0, 64.0, 64.0), 12.0));
+        // Hit kedua: mengambil langsung dari cache
+        assert!(canvas.draw_bgra_bitmap(&bmp, RectF::new(80.0, 10.0, 64.0, 64.0), 12.0));
+        surface.end_draw(&dev).expect("end draw");
+        assert_eq!(dev.cached_bitmaps.borrow().len(), 1);
     }
 }
