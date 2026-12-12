@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-11] Cangkang panel terbuka & 8 halaman (+ tombol cepat blokir kata kunci di sub-tab Focus Guard)
+// [Diubah oleh Gemini - 2026-12-12] Cangkang panel terbuka & 8 halaman (+ Pusat Notifikasi Windows nyata ala Aya Pro, Inline 3-Baris Lirik + Idle Lirik, Color Picker Pro Bar, Inline Prompter, & Task Focus Ring)
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -7,12 +7,14 @@ use crate::widgets::{
     draw_card, draw_colored_pill, draw_icon_button, draw_ios_toggle, draw_nav_icon_item,
     draw_progress_bar, HitMap,
 };
+use notch_core::aya_idle::ColorDetails;
 use notch_core::calendar_id::format_bytes_short;
 use notch_core::finance::format_idr_compact;
 use notch_core::guard::{now_ms, StrictMode};
 use notch_core::i18n::page_label;
 use notch_core::layout::{solve_expanded_geometry, ExpandedGeometry, RectF};
 use notch_core::navigation::{InlineInputMode, ShellState, UiAction};
+use notch_core::notifications::NotifFilterTab;
 use notch_core::prayer::format_hm;
 use notch_core::screentime::format_duration_short;
 use notch_core::settings::{AmbientSoundKind, NavBarStyle, NotchPage};
@@ -433,11 +435,11 @@ fn render_music_page(
     }
 
     if state.music_show_lyrics {
-        // Mode Lirik Tersinkronisasi LRCLIB + tombol Floating Lyrics Window
+        // Mode Lirik Sinkron 3-Baris Inline ala Aya Notch Pro + toggle Idle Lirik & Melayang
         c.draw_text_top(
-            "Lirik Sinkron (LRCLIB)",
-            RectF::new(rx, area.y + 2.0, (rw - 124.0).max(60.0), 18.0),
-            11.5,
+            "Lirik Sinkron",
+            RectF::new(rx, area.y + 2.0, (rw - 178.0).max(52.0), 18.0),
+            11.2,
             TextWeight::Bold,
             TextAlign::Left,
             p.text_primary,
@@ -445,7 +447,17 @@ fn render_music_page(
         draw_colored_pill(
             c,
             hits,
-            RectF::new(area.right() - 122.0, area.y, 60.0, 20.0),
+            RectF::new(area.right() - 176.0, area.y, 56.0, 20.0),
+            "Di Idle",
+            None,
+            if state.settings.idle_lyrics_enabled { p.accent_green.with_alpha(0.28) } else { p.card_bg },
+            if state.settings.idle_lyrics_enabled { p.accent_green } else { p.text_secondary },
+            UiAction::ToggleIdleLyrics,
+        );
+        draw_colored_pill(
+            c,
+            hits,
+            RectF::new(area.right() - 116.0, area.y, 58.0, 20.0),
             if state.floating_lyrics_open { "Tutup" } else { "Melayang" },
             None,
             if state.floating_lyrics_open { p.accent_blue } else { p.card_bg },
@@ -455,28 +467,57 @@ fn render_music_page(
         draw_colored_pill(
             c,
             hits,
-            RectF::new(area.right() - 56.0, area.y, 56.0, 20.0),
+            RectF::new(area.right() - 54.0, area.y, 54.0, 20.0),
             "Pemutar",
             None,
             p.card_bg,
             p.text_secondary,
             UiAction::ToggleLyricsMode,
         );
-        let cur_line = state
-            .current_lyric_line()
-            .unwrap_or("Putar lagu untuk memuat lirik otomatis dari LRCLIB...");
+        let (prev_l, cur_l, next_l) = state.current_lyric_window();
+        if let Some(cur) = cur_l {
+            if let Some(prev) = prev_l {
+                c.draw_text_top(
+                    &truncate_label(prev, 42),
+                    RectF::new(rx, area.y + 25.0, rw, 15.0),
+                    9.8,
+                    TextWeight::Regular,
+                    TextAlign::Left,
+                    p.text_muted.with_alpha(0.75),
+                );
+            }
+            c.draw_text_top(
+                &truncate_label(cur, 44),
+                RectF::new(rx, area.y + 42.0, rw, 22.0),
+                12.4,
+                TextWeight::Bold,
+                TextAlign::Left,
+                p.text_primary,
+            );
+            if let Some(next) = next_l {
+                c.draw_text_top(
+                    &truncate_label(next, 42),
+                    RectF::new(rx, area.y + 66.0, rw, 15.0),
+                    10.0,
+                    TextWeight::Medium,
+                    TextAlign::Left,
+                    p.text_secondary.with_alpha(0.78),
+                );
+            }
+        } else {
+            c.draw_text_top(
+                "Putar lagu untuk memuat lirik sinkron dari LRCLIB...",
+                RectF::new(rx, area.y + 34.0, rw, 36.0),
+                11.0,
+                TextWeight::Medium,
+                TextAlign::Left,
+                p.text_secondary,
+            );
+        }
         c.draw_text_top(
-            cur_line,
-            RectF::new(rx, area.y + 30.0, rw, 44.0),
-            12.5,
-            TextWeight::SemiBold,
-            TextAlign::Left,
-            p.text_primary,
-        );
-        c.draw_text_top(
-            &format!("Suara Fokus: {} (klik di pemutar)", state.settings.ambient_sound.label_id()),
-            RectF::new(rx, area.bottom() - 18.0, rw, 16.0),
-            9.5,
+            &format!("Suara Fokus: {} · Lirik Idle: {}", state.settings.ambient_sound.label_id(), if state.settings.idle_lyrics_enabled { "Aktif" } else { "Mati" }),
+            RectF::new(rx, area.bottom() - 16.0, rw, 14.0),
+            9.0,
             TextWeight::Regular,
             TextAlign::Left,
             p.text_muted,
@@ -936,15 +977,23 @@ fn render_focus_pomodoro_subtab(
         hits.push(zr, UiAction::SetPomodoroMinutes(mins));
     }
 
-    // Metadata bawah kiri (Istirahat 5m · Sesi hari ini · Reset)
+    // Metadata bawah kiri (Tugas fokus aktif atau Istirahat 5m · Sesi hari ini · Reset)
     let foot_y = body.bottom() - 22.0;
+    let foot_txt = if let Some(ref task) = state.active_focus_task {
+        format!("Tugas: {}", truncate_label(task, 24))
+    } else {
+        format!(
+            "Istirahat 5m  ·  Sesi hari ini: {}",
+            state.wellness.pomodoro_sessions_today
+        )
+    };
     c.draw_text(
-        &format!("Istirahat 5m  ·  Sesi hari ini: {}", state.wellness.pomodoro_sessions_today),
+        &foot_txt,
         RectF::new(body.x, foot_y, (left_w - 58.0).max(80.0), 20.0),
         10.0,
         TextWeight::Medium,
         TextAlign::Left,
-        p.text_muted,
+        if state.active_focus_task.is_some() { p.accent_amber } else { p.text_muted },
     );
     draw_colored_pill(
         c,
@@ -1594,19 +1643,47 @@ fn render_agenda_page(
     let right_x = area.x + left_w + 10.0;
     let right_w = (area.right() - right_x).max(120.0);
 
-    // Kiri: Kalender ID 2026-2027 + Tanggal + tombol cepat Dikte, Prompter, & Tambah Catatan Clipboard
+    // Kiri: Cincin Progres Tugas ala Aya Pro + Tanggal + Info ICS
+    let (done_tasks, total_tasks) = state
+        .notes
+        .active_note()
+        .map(|n| {
+            let tot = n.tasks.len();
+            let done = n.tasks.iter().filter(|t| t.done).count();
+            (done, tot)
+        })
+        .unwrap_or((0, 0));
+    let ring_r = 18.0;
+    let ring_cx = area.x + ring_r + 2.0;
+    let ring_cy = area.y + 24.0;
+    c.stroke_circle(ring_cx, ring_cy, ring_r, 3.0, p.accent_green.with_alpha(0.20));
+    if total_tasks > 0 {
+        let frac = (done_tasks as f32) / (total_tasks as f32);
+        c.draw_arc_ring(ring_cx, ring_cy, ring_r, frac.max(0.04), 3.0, p.accent_green);
+    }
+    c.draw_text(
+        &format!("{done_tasks}/{total_tasks}"),
+        RectF::new(ring_cx - 16.0, ring_cy - 8.0, 32.0, 16.0),
+        10.2,
+        TextWeight::Bold,
+        TextAlign::Center,
+        p.text_primary,
+    );
+
+    let info_x = ring_cx + ring_r + 10.0;
+    let info_w = (left_w - (info_x - area.x)).max(76.0);
     c.draw_text_top(
-        &truncate_label(&state.next_holiday, 26),
-        RectF::new(area.x, area.y + 2.0, left_w, 18.0),
-        11.5,
+        &truncate_label(&state.next_holiday, 20),
+        RectF::new(info_x, area.y + 3.0, info_w, 15.0),
+        10.0,
         TextWeight::Bold,
         TextAlign::Left,
         p.accent_blue,
     );
     c.draw_text_top(
         &state.live_date,
-        RectF::new(area.x, area.y + 22.0, left_w, 26.0),
-        18.0,
+        RectF::new(info_x, area.y + 19.0, info_w, 22.0),
+        14.8,
         TextWeight::Bold,
         TextAlign::Left,
         p.text_primary,
@@ -1624,8 +1701,8 @@ fn render_agenda_page(
     };
     c.draw_text_top(
         &sub_info,
-        RectF::new(area.x, area.y + 52.0, left_w, 15.0),
-        9.8,
+        RectF::new(area.x, area.y + 49.0, left_w, 15.0),
+        9.6,
         TextWeight::Regular,
         TextAlign::Left,
         p.text_muted,
@@ -1701,17 +1778,30 @@ fn render_agenda_page(
         if !note.tasks.is_empty() {
             for (idx, task) in note.tasks.iter().take(3).enumerate() {
                 let ry = ci.y + 22.0 + (idx as f32) * 19.0;
-                let row = RectF::new(ci.x, ry, ci.w, 17.0);
+                let focus_w = if task.done { 0.0 } else { 42.0 };
+                let row = RectF::new(ci.x, ry, (ci.w - focus_w - 4.0).max(56.0), 17.0);
                 let mark = if task.done { "✓" } else { "○" };
                 c.draw_text(
-                    &format!("{mark} {}", truncate_label(&task.text, 24)),
+                    &format!("{mark} {}", truncate_label(&task.text, if task.done { 24 } else { 17 })),
                     row,
-                    10.0,
+                    9.8,
                     if task.done { TextWeight::Regular } else { TextWeight::Medium },
                     TextAlign::Left,
                     if task.done { p.text_muted } else { p.text_primary },
                 );
                 hits.push(row, UiAction::NoteToggleTask(idx));
+                if !task.done {
+                    draw_colored_pill(
+                        c,
+                        hits,
+                        RectF::new(ci.right() - 40.0, ry + 0.5, 40.0, 16.0),
+                        "Fokus",
+                        None,
+                        p.accent_amber.with_alpha(0.22),
+                        p.accent_amber,
+                        UiAction::StartTaskFocus(idx),
+                    );
+                }
             }
         } else {
             c.draw_text_top(
@@ -2005,42 +2095,150 @@ fn render_tools_page(
 
     match state.tools_filter {
         1 => {
-            // Utilitas ala Aya: 4 ubin aksi (Snip Wilayah+OCR, Color Loupe 9x9, Memo Suara .WAV, Teleprompter)
-            let ug = 6.0;
-            let uw = ((body.w - ug * 3.0) / 4.0).max(66.0);
-            let memo_title = if state.voice_memo_recording {
-                format!("● {:02}:{:02}", state.voice_memo_secs / 60, state.voice_memo_secs % 60)
-            } else {
-                "Memo Suara".to_string()
-            };
-            let tiles = [
-                ("Snip+OCR", "Tarik Area", IconKind::Spark, UiAction::ToolScreenSnipOcr, p.accent_blue),
-                (&state.last_picked_color_hex, "Loupe 9×9", IconKind::Droplet, UiAction::ToolColorPicker, p.accent_amber),
-                (&memo_title, if state.voice_memo_recording { "Stop .WAV" } else { "Rekam .WAV" }, IconKind::Mic, UiAction::ToggleVoiceMemo, p.accent_red),
-                ("Prompter", if state.prompter.open { "Aktif" } else { "Kamera" }, IconKind::Sliders, UiAction::ToolTogglePrompter, p.accent_green),
-            ];
-            for (i, (title, sub, icon, act, accent)) in tiles.into_iter().enumerate() {
-                let r = RectF::new(body.x + (i as f32) * (uw + ug), body.y, uw, body.h);
-                let hov = state.hovered_action == Some(act);
-                draw_card(c, r, 14.0, p, hov);
-                draw_icon(c, icon, RectF::new(r.center_x() - 9.0, r.y + 12.0, 18.0, 18.0), accent);
-                c.draw_text(
-                    title,
-                    RectF::new(r.x + 3.0, r.y + 38.0, r.w - 6.0, 16.0),
-                    10.5,
+            if state.inline_prompter_view {
+                // Mode Inline Teleprompter langsung di dalam Notch ala Aya Notch Pro (#11–#14)!
+                draw_card(c, body, 14.0, p, false);
+                let bi = body.inset(8.0);
+                let script_w = (bi.w - 118.0).max(120.0);
+                let lines: Vec<&str> = state.prompter.script.lines().filter(|l| !l.trim().is_empty()).collect();
+                let line_idx = ((state.prompter.scroll_px / 18.0) as usize).min(lines.len().saturating_sub(1));
+                let l1 = lines.get(line_idx).copied().unwrap_or("# TEKS PEMBUKAAN NARASUMBER");
+                let l2 = lines.get(line_idx + 1).copied().unwrap_or("Tempel naskah dari Clipboard atau klik Putar.");
+                c.draw_text_top(
+                    &format!("▶ {}", truncate_label(l1, 34)),
+                    RectF::new(bi.x, bi.y + 4.0, script_w, 22.0),
+                    13.0,
                     TextWeight::Bold,
-                    TextAlign::Center,
+                    TextAlign::Left,
                     p.text_primary,
                 );
-                c.draw_text(
-                    sub,
-                    RectF::new(r.x + 3.0, r.bottom() - 18.0, r.w - 6.0, 14.0),
-                    9.0,
-                    TextWeight::Regular,
-                    TextAlign::Center,
-                    p.text_muted,
+                c.draw_text_top(
+                    &truncate_label(l2, 42),
+                    RectF::new(bi.x, bi.y + 30.0, script_w, 20.0),
+                    11.0,
+                    TextWeight::Medium,
+                    TextAlign::Left,
+                    p.text_secondary,
                 );
-                hits.push(r, act);
+
+                // Kontrol kanan: Putar/Jeda + speed -/+ + Ulang + Melayang + Kembali
+                let rx = bi.right() - 110.0;
+                draw_colored_pill(
+                    c,
+                    hits,
+                    RectF::new(rx, bi.y + 2.0, 52.0, 22.0),
+                    if state.prompter.playing { "⏸" } else { "▶ Putar" },
+                    None,
+                    p.accent_amber,
+                    Rgba::from_hex(0x000000, 1.0),
+                    UiAction::PrompterTogglePlay,
+                );
+                draw_colored_pill(
+                    c,
+                    hits,
+                    RectF::new(rx + 56.0, bi.y + 2.0, 54.0, 22.0),
+                    "‹ Alat",
+                    None,
+                    p.card_hover_bg,
+                    p.text_secondary,
+                    UiAction::ToggleInlinePrompter,
+                );
+                let spd = (state.prompter.speed_px_per_sec / 10.0).round().max(1.0) as u32;
+                draw_colored_pill(c, hits, RectF::new(rx, bi.y + 28.0, 24.0, 19.0), "-", None, p.card_hover_bg, p.text_primary, UiAction::PrompterSpeedDelta(-1));
+                c.draw_text(&format!("{spd}x"), RectF::new(rx + 25.0, bi.y + 28.0, 32.0, 19.0), 10.0, TextWeight::Bold, TextAlign::Center, p.text_primary);
+                draw_colored_pill(c, hits, RectF::new(rx + 58.0, bi.y + 28.0, 24.0, 19.0), "+", None, p.card_hover_bg, p.text_primary, UiAction::PrompterSpeedDelta(1));
+                draw_colored_pill(c, hits, RectF::new(rx + 85.0, bi.y + 28.0, 25.0, 19.0), "↺", None, p.card_hover_bg, p.text_secondary, UiAction::PrompterReset);
+
+                let by = bi.bottom() - 19.0;
+                draw_colored_pill(c, hits, RectF::new(bi.x, by, 72.0, 19.0), "Dari Clip", None, p.card_hover_bg, p.text_primary, UiAction::PrompterLoadClipboard);
+                draw_colored_pill(c, hits, RectF::new(bi.x + 78.0, by, 78.0, 19.0), if state.prompter.open { "Tutup Pop" } else { "Melayang" }, None, p.accent_blue.with_alpha(0.24), p.accent_blue, UiAction::ToolTogglePrompter);
+            } else {
+                // Utilitas Pro: 4 ubin kompak di atas + Strip Color Picker Pro (HEX/RGB/HSL/WCAG Aa + 5 warna terakhir) di bawah!
+                let ug = 5.0;
+                let color_bar_h = 26.0;
+                let tiles_h = (body.h - color_bar_h - 5.0).max(46.0);
+                let uw = ((body.w - ug * 3.0) / 4.0).max(66.0);
+                let memo_title = if state.voice_memo_recording {
+                    format!("● {:02}:{:02}", state.voice_memo_secs / 60, state.voice_memo_secs % 60)
+                } else {
+                    "Memo Suara".to_string()
+                };
+                let tiles = [
+                    ("Snip+OCR", "Tarik Area", IconKind::Spark, UiAction::ToolScreenSnipOcr, p.accent_blue),
+                    (&state.last_picked_color_hex, "Ulangi Loupe", IconKind::Droplet, UiAction::ToolColorPicker, p.accent_amber),
+                    (&memo_title, if state.voice_memo_recording { "Stop .WAV" } else { "Rekam .WAV" }, IconKind::Mic, UiAction::ToggleVoiceMemo, p.accent_red),
+                    ("Prompter", "Inline / Pop", IconKind::Sliders, UiAction::ToggleInlinePrompter, p.accent_green),
+                ];
+                for (i, (title, sub, icon, act, accent)) in tiles.into_iter().enumerate() {
+                    let r = RectF::new(body.x + (i as f32) * (uw + ug), body.y, uw, tiles_h);
+                    let hov = state.hovered_action == Some(act);
+                    draw_card(c, r, 12.0, p, hov);
+                    draw_icon(c, icon, RectF::new(r.x + 8.0, r.y + 8.0, 15.0, 15.0), accent);
+                    c.draw_text_top(
+                        title,
+                        RectF::new(r.x + 27.0, r.y + 8.0, (r.w - 32.0).max(34.0), 15.0),
+                        10.0,
+                        TextWeight::Bold,
+                        TextAlign::Left,
+                        p.text_primary,
+                    );
+                    c.draw_text_top(
+                        sub,
+                        RectF::new(r.x + 8.0, r.bottom() - 16.0, r.w - 14.0, 13.0),
+                        8.8,
+                        TextWeight::Regular,
+                        TextAlign::Left,
+                        p.text_muted,
+                    );
+                    hits.push(r, act);
+                }
+
+                // Strip Color Picker Pro ala #30: Swatch + RGB + HSL + WCAG Aa + Riwayat Terakhir
+                let cb = RectF::new(body.x, body.y + tiles_h + 5.0, body.w, color_bar_h);
+                draw_card(c, cb, 10.0, p, false);
+                let details = ColorDetails::from_hex(&state.last_picked_color_hex);
+                let sw_col = details.as_ref().map_or(p.accent_blue, |d| {
+                    Rgba {
+                        r: f32::from(d.r) / 255.0,
+                        g: f32::from(d.g) / 255.0,
+                        b: f32::from(d.b) / 255.0,
+                        a: 1.0,
+                    }
+                });
+                let sw_r = RectF::new(cb.x + 6.0, cb.center_y() - 8.0, 16.0, 16.0);
+                c.fill_rounded_rect(sw_r, 4.0, sw_col);
+                c.stroke_rounded_rect(sw_r, 4.0, 0.8, Rgba::from_hex(0xFFFFFF, 0.35));
+
+                let meta_txt = if let Some(ref d) = details {
+                    format!("{} · {} · Aa {:.1}", d.hex, d.rgb_str, d.best_contrast)
+                } else {
+                    state.last_picked_color_hex.clone()
+                };
+                c.draw_text(
+                    &meta_txt,
+                    RectF::new(sw_r.right() + 7.0, cb.y, (cb.w - 134.0).max(110.0), cb.h),
+                    9.4,
+                    TextWeight::SemiBold,
+                    TextAlign::Left,
+                    p.text_primary,
+                );
+
+                // 5 swatch riwayat warna terakhir di kanan
+                let mut sx = cb.right() - 8.0;
+                for (idx, hex) in state.recent_picked_colors.iter().take(5).enumerate().rev() {
+                    sx -= 16.0;
+                    let sr = RectF::new(sx, cb.center_y() - 6.5, 13.0, 13.0);
+                    let col = ColorDetails::from_hex(hex).map_or(p.card_hover_bg, |d| Rgba {
+                        r: f32::from(d.r) / 255.0,
+                        g: f32::from(d.g) / 255.0,
+                        b: f32::from(d.b) / 255.0,
+                        a: 1.0,
+                    });
+                    c.fill_rounded_rect(sr, 4.0, col);
+                    c.stroke_rounded_rect(sr, 4.0, 0.7, Rgba::from_hex(0xFFFFFF, 0.25));
+                    hits.push(sr, UiAction::SelectRecentColor(idx));
+                    sx -= 3.0;
+                }
             }
         }
         2 => {
@@ -2226,41 +2424,126 @@ fn render_tools_page(
             }
         }
         _ => {
-            // Filter 0: Notifikasi + Clipboard + Mode Senyap + Sembunyikan Banner Windows
-            let left_w = body.w * 0.56;
+            // Filter 0: Pusat Notifikasi Windows Nyata ala Aya Notch Pro (#09) + Mode Senyap + Banner Win + Clipboard
+            let left_w = body.w * 0.63;
             let left = RectF::new(body.x, body.y, left_w, body.h);
-            let right = RectF::new(left.right() + 8.0, body.y, body.w - left_w - 8.0, body.h);
+            let right = RectF::new(left.right() + 7.0, body.y, body.w - left_w - 7.0, body.h);
 
             draw_card(c, left, 14.0, p, false);
-            let li = left.inset(9.0);
-            if let Some(first) = state.clipboard.entries.first() {
-                c.draw_text_top(&format!("Clipboard ({})", state.clipboard.entries.len()), RectF::new(li.x, li.y, li.w, 15.0), 10.8, TextWeight::Bold, TextAlign::Left, p.text_primary);
-                c.draw_text_top(&truncate_label(&first.replace('\n', " "), 28), RectF::new(li.x, li.y + 18.0, li.w, 16.0), 10.0, TextWeight::Regular, TextAlign::Left, p.text_secondary);
-                let bw = (li.w - 6.0) * 0.5;
-                draw_colored_pill(c, hits, RectF::new(li.x, li.bottom() - 21.0, bw, 21.0), "Salin", None, p.accent_blue, Rgba::from_hex(0xFFFFFF, 1.0), UiAction::ClipboardCopy(0));
-                draw_colored_pill(c, hits, RectF::new(li.x + bw + 6.0, li.bottom() - 21.0, bw, 21.0), "Hapus", None, p.card_hover_bg, p.text_secondary, UiAction::ClipboardClear);
+            let li = left.inset(7.0);
+            // Baris filter mini: [Semua] [Belum] [Pesan] [Sistem] ... [✓]
+            let f_tabs = [
+                ("Semua", NotifFilterTab::All),
+                ("Belum", NotifFilterTab::Unread),
+                ("Pesan", NotifFilterTab::Messages),
+                ("Sistem", NotifFilterTab::System),
+            ];
+            let mut fx = li.x;
+            for (lbl, tab) in f_tabs {
+                let fw = if lbl.len() <= 5 { 40.0 } else { 44.0 };
+                let act = UiAction::NotifSetFilter(tab);
+                let is_sel = state.notif_center.filter == tab;
+                draw_colored_pill(
+                    c,
+                    hits,
+                    RectF::new(fx, li.y, fw, 16.0),
+                    lbl,
+                    None,
+                    if is_sel { p.accent_blue } else { p.card_hover_bg },
+                    if is_sel { Rgba::from_hex(0xFFFFFF, 1.0) } else { p.text_secondary },
+                    act,
+                );
+                fx += fw + 3.0;
+            }
+            if state.unread_notifications > 0 {
+                draw_colored_pill(
+                    c,
+                    hits,
+                    RectF::new(li.right() - 36.0, li.y, 36.0, 16.0),
+                    "✓Baca",
+                    None,
+                    p.accent_green.with_alpha(0.22),
+                    p.accent_green,
+                    UiAction::NotifMarkAllRead,
+                );
+            }
+
+            let visible_notifs = state.notif_center.filtered_items();
+            if visible_notifs.is_empty() {
+                let bell_bg = RectF::new(li.center_x() - 10.0, li.y + 22.0, 20.0, 20.0);
+                c.fill_rounded_rect(bell_bg, 10.0, p.accent_blue.with_alpha(0.22));
+                draw_icon(c, IconKind::Bell, bell_bg.inset(4.5), p.text_primary);
+                c.draw_text_top(
+                    "Belum ada notifikasi",
+                    RectF::new(li.x, li.y + 44.0, li.w, 15.0),
+                    10.2,
+                    TextWeight::SemiBold,
+                    TextAlign::Center,
+                    p.text_primary,
+                );
             } else {
-                let bell_bg = RectF::new(li.center_x() - 11.0, li.y + 3.0, 22.0, 22.0);
-                c.fill_rounded_rect(bell_bg, 11.0, p.accent_blue.with_alpha(0.22));
-                draw_icon(c, IconKind::Bell, bell_bg.inset(5.0), p.text_primary);
-                c.draw_text_top("Belum ada notifikasi", RectF::new(li.x, li.y + 30.0, li.w, 16.0), 11.0, TextWeight::SemiBold, TextAlign::Center, p.text_primary);
-                c.draw_text_top("Riwayat clipboard & privasi muncul di sini", RectF::new(li.x, li.y + 47.0, li.w, 14.0), 9.2, TextWeight::Regular, TextAlign::Center, p.text_muted);
+                for (i, item) in visible_notifs.iter().take(3).enumerate() {
+                    let ry = li.y + 20.0 + (i as f32) * 18.0;
+                    let row = RectF::new(li.x, ry, (li.w - 18.0).max(80.0), 16.5);
+                    if item.unread {
+                        c.fill_circle(row.x + 3.5, row.center_y(), 2.8, p.accent_blue);
+                    }
+                    let tx = if item.unread { row.x + 9.0 } else { row.x + 2.0 };
+                    let summary = if item.body.is_empty() {
+                        format!("{}: {}", item.app_name, item.title)
+                    } else {
+                        format!("{} · {} — {}", item.app_name, item.title, item.body)
+                    };
+                    c.draw_text(
+                        &truncate_label(&summary, 36),
+                        RectF::new(tx, row.y, (row.right() - tx).max(40.0), row.h),
+                        9.4,
+                        if item.unread { TextWeight::SemiBold } else { TextWeight::Regular },
+                        TextAlign::Left,
+                        if item.unread { p.text_primary } else { p.text_secondary },
+                    );
+                    hits.push(row, UiAction::NotifMarkRead(item.id));
+                    draw_colored_pill(
+                        c,
+                        hits,
+                        RectF::new(li.right() - 16.0, ry + 0.5, 16.0, 15.0),
+                        "×",
+                        None,
+                        p.card_hover_bg,
+                        p.text_muted,
+                        UiAction::NotifDismiss(item.id),
+                    );
+                }
             }
 
             draw_card(c, right, 14.0, p, false);
-            let ri = right.inset(9.0);
-            c.draw_text("Mode Senyap", RectF::new(ri.x, ri.y, (ri.w - 36.0).max(50.0), 17.0), 10.0, TextWeight::SemiBold, TextAlign::Left, p.text_primary);
-            draw_ios_toggle(c, hits, RectF::new(ri.right() - 32.0, ri.y, 32.0, 17.0), state.quiet_mode, UiAction::ToggleQuietMode, p);
+            let ri = right.inset(8.0);
+            c.draw_text("Mode Senyap", RectF::new(ri.x, ri.y, (ri.w - 34.0).max(50.0), 16.0), 9.6, TextWeight::SemiBold, TextAlign::Left, p.text_primary);
+            draw_ios_toggle(c, hits, RectF::new(ri.right() - 30.0, ri.y, 30.0, 16.0), state.quiet_mode, UiAction::ToggleQuietMode, p);
 
-            c.draw_text("Banner Win", RectF::new(ri.x, ri.y + 24.0, (ri.w - 36.0).max(50.0), 17.0), 10.0, TextWeight::SemiBold, TextAlign::Left, p.text_primary);
-            draw_ios_toggle(c, hits, RectF::new(ri.right() - 32.0, ri.y + 24.0, 32.0, 17.0), state.settings.hide_windows_banners, UiAction::ToggleHideWindowsBanners, p);
+            c.draw_text("Banner Win", RectF::new(ri.x, ri.y + 21.0, (ri.w - 34.0).max(50.0), 16.0), 9.6, TextWeight::SemiBold, TextAlign::Left, p.text_primary);
+            draw_ios_toggle(c, hits, RectF::new(ri.right() - 30.0, ri.y + 21.0, 30.0, 16.0), state.settings.hide_windows_banners, UiAction::ToggleHideWindowsBanners, p);
 
-            let priv_line = match (&state.cam_app, &state.mic_app) {
-                (Some(cam), _) => format!("Kam: {}", truncate_label(cam, 14)),
-                (None, Some(mic)) => format!("Mik: {}", truncate_label(mic, 14)),
-                (None, None) => "Privasi aman · 0 aktif".to_string(),
-            };
-            c.draw_text_top(&priv_line, RectF::new(ri.x, ri.bottom() - 15.0, ri.w, 14.0), 9.5, TextWeight::Medium, TextAlign::Left, if state.cam_active || state.mic_active { p.accent_amber } else { p.text_muted });
+            if let Some(first_clip) = state.clipboard.entries.first() {
+                c.draw_text_top(
+                    &format!("Clip: {}", truncate_label(&first_clip.replace('\n', " "), 16)),
+                    RectF::new(ri.x, ri.y + 42.0, ri.w, 13.0),
+                    8.8,
+                    TextWeight::Regular,
+                    TextAlign::Left,
+                    p.text_secondary,
+                );
+                let bw = (ri.w - 4.0) * 0.5;
+                draw_colored_pill(c, hits, RectF::new(ri.x, ri.bottom() - 17.0, bw, 17.0), "Salin", None, p.accent_blue, Rgba::from_hex(0xFFFFFF, 1.0), UiAction::ClipboardCopy(0));
+                draw_colored_pill(c, hits, RectF::new(ri.x + bw + 4.0, ri.bottom() - 17.0, bw, 17.0), "Hapus", None, p.card_hover_bg, p.text_secondary, UiAction::ClipboardClear);
+            } else {
+                let priv_line = match (&state.cam_app, &state.mic_app) {
+                    (Some(cam), _) => format!("Kam: {}", truncate_label(cam, 14)),
+                    (None, Some(mic)) => format!("Mik: {}", truncate_label(mic, 14)),
+                    (None, None) => "Privasi aman · 0 aktif".to_string(),
+                };
+                c.draw_text_top(&priv_line, RectF::new(ri.x, ri.bottom() - 14.0, ri.w, 13.0), 9.0, TextWeight::Medium, TextAlign::Left, if state.cam_active || state.mic_active { p.accent_amber } else { p.text_muted });
+            }
         }
     }
 }

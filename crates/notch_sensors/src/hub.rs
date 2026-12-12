@@ -23,6 +23,7 @@ use crate::net_win::{
     ask_gemini_byok_mode, fetch_lyrics_lrclib, fetch_rates_frankfurter, fetch_weather_open_meteo,
     has_saved_ai_key, save_ai_key_dpapi,
 };
+use crate::notifications_win::WindowsNotificationMonitor;
 use crate::privacy_win::read_privacy_status;
 use crate::snip_ocr_win::{
     capture_screen_and_ocr, crop_save_and_ocr_region, generate_and_apply_wallpaper,
@@ -184,6 +185,8 @@ fn run_worker(
     let mut clip_mon = ClipboardMonitor::default();
     let mut guard_mon = GuardRuntimeMonitor::default();
     let mut banner_sup = BannerSuppressor::new(BannerSuppressor::default_path());
+    let mut notif_mon = WindowsNotificationMonitor::new();
+    let mut last_notif_check = Instant::now() - Duration::from_secs(1);
     let mut sound_eng = SoundEngine::default();
     let mut taskbar_guard = TaskbarGuard::new(TaskbarGuard::default_marker());
     let mut lan_server: Option<LanTransferServer> = None;
@@ -194,10 +197,14 @@ fn run_worker(
     let mut screen_time_enabled = true;
 
     let mut last_tokens_at = Instant::now() - Duration::from_secs(60);
-    let mut cached_tokens = crate::tokens_win::AiTokenTotals::default();
+    let tokens_async_busy = Arc::new(AtomicBool::new(false));
+    let tokens_async_val = Arc::new(Mutex::new(crate::tokens_win::AiTokenTotals::default()));
     let mut last_downloads_at = Instant::now() - Duration::from_secs(60);
     let mut cached_downloads = Vec::new();
     let mut last_launcher_at = Instant::now() - Duration::from_secs(300);
+    let launcher_async_busy = Arc::new(AtomicBool::new(false));
+    let launcher_async_val: Arc<Mutex<Option<Vec<notch_core::navigation::LauncherAppItem>>>> =
+        Arc::new(Mutex::new(None));
     let mut last_dock_at = Instant::now() - Duration::from_secs(60);
     let mut last_wa_at = Instant::now() - Duration::from_secs(60);
     let mut last_lyrics_key = String::new();
@@ -273,12 +280,30 @@ fn run_worker(
         };
         let beat_level = session_peak.max(master_peak_now);
 
-        if last_tokens_at.elapsed() >= Duration::from_secs(60)
-            || (expanded && last_tokens_at.elapsed() >= Duration::from_secs(12))
+        // Pindai token AI di thread latar terpisah (non-blocking) agar berkas .jsonl besar
+        // tidak pernah menghambat notifikasi Windows, beat audio, media, atau Focus Guard!
+        if (last_tokens_at.elapsed() >= Duration::from_secs(60)
+            || (expanded && last_tokens_at.elapsed() >= Duration::from_secs(12)))
+            && !tokens_async_busy.swap(true, Ordering::AcqRel)
         {
-            cached_tokens = scan_ai_tokens_today(Local::now().date_naive());
             last_tokens_at = Instant::now();
+            let busy_bg = Arc::clone(&tokens_async_busy);
+            let val_bg = Arc::clone(&tokens_async_val);
+            let today_bg = Local::now().date_naive();
+            let _ = thread::Builder::new()
+                .name("notch-tokens-bg".to_string())
+                .spawn(move || {
+                    let totals = scan_ai_tokens_today(today_bg);
+                    if let Ok(mut g) = val_bg.lock() {
+                        *g = totals;
+                    }
+                    busy_bg.store(false, Ordering::Release);
+                });
         }
+        let cached_tokens = tokens_async_val
+            .lock()
+            .map(|g| *g)
+            .unwrap_or_default();
 
         if last_downloads_at.elapsed() >= Duration::from_secs(8)
             || (expanded && last_downloads_at.elapsed() >= Duration::from_secs(2))
@@ -295,13 +320,27 @@ fn run_worker(
         // Focus Guard + Screen Time aktif terus di latar (ringan, throttled UIA)
         let guard_upd = guard_mon.sample(&guard_doc, screen_time_enabled);
 
-        // Launcher Start Menu + Desktop dipindai sekali saat startup/panel dibuka (tiap 5 menit, maks 96 aplikasi berikon)
-        let launcher_apps = if last_launcher_at.elapsed() >= Duration::from_secs(300) {
+        // Launcher Start Menu + Desktop dipindai non-blocking di thread terpisah (0 hambatan startup!)
+        if last_launcher_at.elapsed() >= Duration::from_secs(300)
+            && !launcher_async_busy.swap(true, Ordering::AcqRel)
+        {
             last_launcher_at = Instant::now();
-            Some(scan_start_menu_apps(96))
-        } else {
-            None
-        };
+            let busy_bg = Arc::clone(&launcher_async_busy);
+            let val_bg = Arc::clone(&launcher_async_val);
+            let _ = thread::Builder::new()
+                .name("notch-launcher-bg".to_string())
+                .spawn(move || {
+                    let apps = scan_start_menu_apps(96);
+                    if let Ok(mut g) = val_bg.lock() {
+                        *g = Some(apps);
+                    }
+                    busy_bg.store(false, Ordering::Release);
+                });
+        }
+        let launcher_apps = launcher_async_val
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
 
         // Dock items disegarkan saat Dock diaktifkan atau panel terbuka
         let dock_items = if (dock_polling_active || expanded)
@@ -401,11 +440,13 @@ fn run_worker(
             widget_photo,
             voice_memo_recording: voice_rec.is_some(),
             voice_memo_saved: pending_memo_saved.take(),
+            windows_notifications: notif_mon.poll(),
             toast_message: pending_toast.take(),
         };
 
         if let Ok(mut guard) = latest.lock() {
-            *guard = Some(snap);
+            let prev = guard.take();
+            *guard = Some(merge_pending_snapshot(prev, snap));
         }
         unsafe {
             let _ = PostMessageW(
@@ -447,10 +488,16 @@ fn run_worker(
             } else if bloom_on {
                 rem.min(Duration::from_millis(180))
             } else {
-                rem
+                rem.min(Duration::from_millis(350))
             };
             match cmd_rx.recv_timeout(step) {
                 Err(RecvTimeoutError::Timeout) => {
+                    if last_notif_check.elapsed() >= Duration::from_millis(340) {
+                        last_notif_check = Instant::now();
+                        if notif_mon.has_changed() {
+                            break Err(RecvTimeoutError::Timeout);
+                        }
+                    }
                     if media_playing_now || bloom_mode_flag.load(Ordering::Relaxed) {
                         if beat_endpoint_check.elapsed() >= Duration::from_secs(2) {
                             beat_endpoint_check = Instant::now();
@@ -816,5 +863,101 @@ fn run_worker(
         unsafe {
             CoUninitialize();
         }
+    }
+}
+
+/// Menggabungkan snapshot baru dengan snapshot sebelumnya yang belum sempat dibaca UI thread (`WM_APP_SENSOR_UPDATE`)
+/// agar event sekali-kirim (terutama `windows_notifications` backlog/toast baru, `guard_alert`, `toast_message`,
+/// `picked_color_hex`, `lyrics_update`, dll.) TIDAK PERNAH tertimpa dan hilang!
+fn merge_pending_snapshot(
+    prev: Option<SensorSnapshot>,
+    mut next: SensorSnapshot,
+) -> SensorSnapshot {
+    let Some(prev) = prev else {
+        return next;
+    };
+    next.windows_notifications = match (prev.windows_notifications, next.windows_notifications) {
+        (Some(p), None) => Some(p),
+        (None, Some(n)) => Some(n),
+        (Some((mut p_items, p_init)), Some((n_items, n_init))) => {
+            p_items.extend(n_items);
+            Some((p_items, p_init && n_init))
+        }
+        (None, None) => None,
+    };
+    if next.new_clipboard_text.is_none() {
+        next.new_clipboard_text = prev.new_clipboard_text;
+    }
+    if next.guard_alert.is_none() {
+        next.guard_alert = prev.guard_alert;
+    }
+    if next.weather_update.is_none() {
+        next.weather_update = prev.weather_update;
+    }
+    if next.lyrics_update.is_none() {
+        next.lyrics_update = prev.lyrics_update;
+    }
+    if next.rates_update.is_none() {
+        next.rates_update = prev.rates_update;
+    }
+    if next.ocr_result.is_none() {
+        next.ocr_result = prev.ocr_result;
+    }
+    if next.picked_color_hex.is_none() {
+        next.picked_color_hex = prev.picked_color_hex;
+    }
+    if !prev.lan_new_files.is_empty() {
+        let mut combined = prev.lan_new_files;
+        combined.extend(next.lan_new_files);
+        next.lan_new_files = combined;
+    }
+    if next.ai_reply.is_none() {
+        next.ai_reply = prev.ai_reply;
+    }
+    if next.voice_memo_saved.is_none() {
+        next.voice_memo_saved = prev.voice_memo_saved;
+    }
+    if next.toast_message.is_none() {
+        next.toast_message = prev.toast_message;
+    }
+    next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notch_core::notifications::{WindowsNotifCategory, WindowsNotificationItem};
+
+    #[test]
+    fn merge_pending_snapshot_never_drops_undelivered_windows_notifications() {
+        let item = WindowsNotificationItem {
+            id: 42,
+            app_id: "5319275A.WhatsAppDesktop!App".into(),
+            app_name: "WhatsApp".into(),
+            title: "Budi".into(),
+            body: "Halo".into(),
+            arrival_unix_ms: 1_700_000_000_000,
+            category: WindowsNotifCategory::Message,
+            unread: true,
+        };
+        let s1 = SensorSnapshot {
+            windows_notifications: Some((vec![item.clone()], true)),
+            toast_message: Some("Init".into()),
+            ..SensorSnapshot::default()
+        };
+        // Simulasi loop worker ke-2 datang sebelum UI sempat membaca s1 (mis. saat startup kirim UpdateGuardConfig)
+        let s2 = SensorSnapshot {
+            windows_notifications: None,
+            toast_message: None,
+            ..SensorSnapshot::default()
+        };
+        let merged = merge_pending_snapshot(Some(s1), s2);
+        let (notifs, is_init) = merged
+            .windows_notifications
+            .expect("windows_notifications backlog TIDAK BOLEH tertimpa None!");
+        assert!(is_init);
+        assert_eq!(notifs.len(), 1);
+        assert_eq!(notifs[0].id, 42);
+        assert_eq!(merged.toast_message.as_deref(), Some("Init"));
     }
 }

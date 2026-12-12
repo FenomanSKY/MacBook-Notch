@@ -1,8 +1,11 @@
-// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + Garis Bloom tepi atas identik Glass Island (220..396 DIP @ y=0) + Auto-Idle Bloom morph + Living Idle Companion
+// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + Garis Bloom Glass Island + Animasi Idle Aya Notch (IntroHello 372 DIP, CenterEyes+Hai!, Tactile Scale+Drop Burst, PeriodicPeek) + Live Lyrics Ticker
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
 use crate::widgets::draw_equalizer_bars;
+use notch_core::aya_idle::{
+    CenterEyesRender, TactileCapsuleState, INTRO_HELLO_HEIGHT_DIP, INTRO_HELLO_WIDTH_DIP,
+};
 use notch_core::companion::{ActivityContext, CompanionMood, CompanionSpeech, EyeExpression};
 use notch_core::interaction::DragDodgePhase;
 use notch_core::layout::{
@@ -107,6 +110,60 @@ pub fn render_idle_with_y_offset(
         geo = translate_idle(geo, ox, total_oy);
     }
 
+    // --- 0. Animasi Startup Cursive `"hello"` (melebar mulus ke 372 DIP khas Aya Notch) ---
+    if is_anchored && state.intro_hello.active {
+        let scale = f32::from(state.settings.scale_percent) / 100.0;
+        let ef = state.intro_hello.expand_factor();
+        let target_w = (INTRO_HELLO_WIDTH_DIP * scale).min(canvas_w - 32.0);
+        let target_h = INTRO_HELLO_HEIGHT_DIP * scale;
+        let cur_w = geo.primary.w + (target_w - geo.primary.w) * ef;
+        let cur_h = geo.primary.h + (target_h - geo.primary.h) * ef;
+        let cur_x = (canvas_w - cur_w) * 0.5 + ox;
+        let cur_y = (if shape == NotchShape::Attached { 0.0 } else { 6.0 * scale }) + total_oy;
+        let r = RectF::new(cur_x, cur_y, cur_w, cur_h);
+        let rad = if shape == NotchShape::Attached {
+            (18.0 * scale).min(cur_h * 0.5)
+        } else {
+            cur_h * 0.5
+        };
+        if shape == NotchShape::Attached {
+            c.draw_attached_notch(r, rad, 12.0 * scale, p.shell_bg, p.shell_border);
+        } else {
+            draw_capsule_shell(c, r, rad, p);
+        }
+        let op = state.intro_hello.text_opacity();
+        let prog = state.intro_hello.stroke_progress();
+        if op > 0.02 && prog > 0.01 {
+            let word_h = (cur_h * 0.66).clamp(18.0, 32.0 * scale);
+            let word_w = (word_h * 3.35).min(cur_w - 36.0);
+            let word_r = RectF::new(
+                r.center_x() - word_w * 0.5,
+                r.center_y() - word_h * 0.5,
+                word_w,
+                word_h,
+            );
+            c.draw_cursive_hello(word_r, prog, op, Rgba::from_hex(0xFAFAFA, 1.0));
+        }
+        return IdleRenderBounds {
+            primary: r,
+            secondary: None,
+            extra: None,
+            corner_radius: rad,
+            concave_ear_radius: if shape == NotchShape::Attached { 12.0 * scale } else { 0.0 },
+            is_anchored,
+        };
+    }
+
+    // --- 0b. Fisika Taktil Kapsul (Hover 1.022x, Press Squish 0.93x, Elastic Bounce, Drop Recoil) ---
+    let tac_scale = if is_anchored && shape != NotchShape::Minimal {
+        state.tactile.scale
+    } else {
+        1.0
+    };
+    if (tac_scale - 1.0).abs() > 0.002 {
+        geo.primary = scale_rect_centered(geo.primary, tac_scale, shape == NotchShape::Attached);
+    }
+
     // Bila notifikasi Companion aktif & tidak sedang digeser (Drag-Aside):
     // Gaya `SideWing` menjaga kapsul idle utama UTUH 100% lalu memekarkan sayap mini di samping kanan;
     // 4 gaya lainnya tetap memakai tinggi & cangkang OLED yang identik 100% dengan kapsul idle!
@@ -191,6 +248,120 @@ pub fn render_idle_with_y_offset(
         };
     }
 
+    // --- 0c. PeriodicPeek (MinimalPeek tiap 100-180s & ThinGlance tiap ~60s) ---
+    if is_anchored && state.periodic_peek.active && !state.companion.is_speaking() {
+        let pf = state.periodic_peek.factor().clamp(0.0, 1.0);
+        if pf > 0.04 {
+            let scale = f32::from(state.settings.scale_percent) / 100.0;
+            let peek_w = (218.0 * scale).min(canvas_w - 32.0);
+            let peek_h = 26.0 * scale;
+            let cur_w = geo.primary.w + (peek_w - geo.primary.w) * pf;
+            let cur_h = geo.primary.h.max(8.0) + (peek_h - geo.primary.h.max(8.0)) * pf;
+            let cur_x = (canvas_w - cur_w) * 0.5 + ox;
+            let cur_y = (if shape == NotchShape::Attached { 0.0 } else { 5.0 * scale }) + total_oy;
+            let r = RectF::new(cur_x, cur_y, cur_w, cur_h);
+            let rad = cur_h * 0.5;
+            draw_capsule_shell(c, r, rad, p);
+            if pf > 0.35 {
+                let a = ((pf - 0.35) / 0.65).clamp(0.0, 1.0);
+                let txt = format!(
+                    "{}  ·  {}%  ·  {}",
+                    state.live_clock, state.battery_pct, state.next_prayer
+                );
+                c.draw_text(
+                    &txt,
+                    r.inset(6.0),
+                    10.5 * scale,
+                    TextWeight::SemiBold,
+                    TextAlign::Center,
+                    p.text_primary.with_alpha(a),
+                );
+            }
+            return IdleRenderBounds {
+                primary: r,
+                secondary: None,
+                extra: None,
+                corner_radius: rad,
+                concave_ear_radius: 0.0,
+                is_anchored,
+            };
+        }
+    }
+
+    // --- 0d. Live Lyrics Ticker di Kapsul Idle ala Aya Notch Pro (saat musik aktif + lirik tersedia!) ---
+    if is_anchored
+        && shape != NotchShape::Minimal
+        && shape != NotchShape::DualNotch
+        && state.music_playing
+        && state.settings.idle_lyrics_enabled
+        && !state.companion.is_speaking()
+        && !state.idle_bloom_active
+    {
+        if let Some(lyric) = state.current_lyric_line() {
+            if !lyric.trim().is_empty() {
+                let scale = f32::from(state.settings.scale_percent) / 100.0;
+                let char_cnt = lyric.chars().count().min(36) as f32;
+                let lw = (84.0 + char_cnt * 6.0).clamp(220.0, 336.0) * scale;
+                let lw = lw.min(canvas_w - 32.0);
+                let lx = (canvas_w - lw) * 0.5 + ox;
+                let lr = RectF::new(lx, geo.primary.y, lw, geo.primary.h);
+                let lrad = if shape == NotchShape::Attached {
+                    geo.corner_radius
+                } else {
+                    lr.h * 0.5
+                };
+                if shape == NotchShape::Attached {
+                    c.draw_attached_notch(lr, lrad, geo.concave_ear_radius, p.shell_bg, p.shell_border);
+                } else {
+                    draw_capsule_shell_living(c, lr, lrad, state, p, is_anchored);
+                }
+                let (dy, l_alpha) = state.lyric_slide.offset_and_alpha();
+                let ic_sz = (lr.h * 0.46).clamp(11.0, 14.0);
+                draw_icon(
+                    c,
+                    IconKind::Music,
+                    RectF::new(lr.x + 11.0 * scale, lr.center_y() - ic_sz * 0.5, ic_sz, ic_sz),
+                    p.accent_green,
+                );
+                let eq_w = 18.0 * scale;
+                draw_equalizer_bars(
+                    c,
+                    RectF::new(lr.right() - 11.0 * scale - eq_w, lr.center_y() - 5.5, eq_w, 11.0),
+                    state.beat_level,
+                    p.accent_green,
+                );
+                let tx = lr.x + 11.0 * scale + ic_sz + 7.0;
+                let tw = (lr.right() - 11.0 * scale - eq_w - 7.0 - tx).max(40.0);
+                let shown: String = if lyric.chars().count() > 36 {
+                    format!("{}…", lyric.chars().take(35).collect::<String>())
+                } else {
+                    lyric.to_string()
+                };
+                c.draw_text(
+                    &shown,
+                    RectF::new(tx, lr.y + dy, tw, lr.h),
+                    (if lr.h <= 26.0 { 10.6 } else { 11.6 }) * scale,
+                    TextWeight::SemiBold,
+                    TextAlign::Center,
+                    p.text_primary.with_alpha(l_alpha),
+                );
+                draw_drop_burst_particles(c, lr, state, p);
+                return IdleRenderBounds {
+                    primary: lr,
+                    secondary: None,
+                    extra: None,
+                    corner_radius: lrad,
+                    concave_ear_radius: if shape == NotchShape::Attached {
+                        geo.concave_ear_radius
+                    } else {
+                        0.0
+                    },
+                    is_anchored,
+                };
+            }
+        }
+    }
+
     match shape {
         NotchShape::Minimal => {
             c.draw_bloom_line(bloom_base, bloom_full, bloom_alpha_live, p.accent_green, 1.0);
@@ -224,7 +395,14 @@ pub fn render_idle_with_y_offset(
         }
     }
 
-    // Isi 3 slot bersih bergaya Aya (Kiri: cincin baterai hijau + %, Tengah: jam tebal, Kanan: mata hidup/eq/privasi)
+    // Isi 3 slot bersih bergaya Aya (atau Center-Stage IdleEyes + "Hai!" yang mengambil alih tengah kapsul secara berkala!)
+    let center_eyes_vis = if is_anchored && shape != NotchShape::DualNotch {
+        state.center_eyes.render_state()
+    } else {
+        None
+    };
+    let slot_fade = center_eyes_vis.map_or(1.0, |ce| (1.0 - ce.presence).clamp(0.0, 1.0));
+
     if shape == NotchShape::DualNotch {
         draw_battery_slot(
             c,
@@ -240,15 +418,29 @@ pub fn render_idle_with_y_offset(
             TextAlign::Right,
             p.text_primary,
         );
-    } else if shape == NotchShape::ThinNotch {
-        draw_slot(c, state.settings.idle_left, geo.slot_left, state, p, 11.0, TextAlign::Left);
-        draw_slot(c, state.settings.idle_center, geo.slot_center, state, p, 12.0, TextAlign::Center);
-        draw_slot(c, state.settings.idle_right, geo.slot_right, state, p, 11.0, TextAlign::Right);
-    } else {
-        draw_slot(c, state.settings.idle_left, geo.slot_left, state, p, 12.0, TextAlign::Left);
-        draw_slot(c, state.settings.idle_center, geo.slot_center, state, p, 14.5, TextAlign::Center);
-        draw_slot(c, state.settings.idle_right, geo.slot_right, state, p, 11.5, TextAlign::Right);
+    } else if slot_fade > 0.08 {
+        if shape == NotchShape::ThinNotch {
+            draw_slot(c, state.settings.idle_left, geo.slot_left, state, p, 11.0, TextAlign::Left);
+            draw_slot(c, state.settings.idle_center, geo.slot_center, state, p, 12.0, TextAlign::Center);
+            draw_slot(c, state.settings.idle_right, geo.slot_right, state, p, 11.0, TextAlign::Right);
+        } else {
+            draw_slot(c, state.settings.idle_left, geo.slot_left, state, p, 12.0, TextAlign::Left);
+            draw_slot(c, state.settings.idle_center, geo.slot_center, state, p, 14.5, TextAlign::Center);
+            draw_slot(c, state.settings.idle_right, geo.slot_right, state, p, 11.5, TextAlign::Right);
+        }
+        // Saat Center-Stage Eyes sedang fade-in, tutup slot dengan veil hitam OLED halus sesuai `presence`
+        if let Some(ce) = center_eyes_vis {
+            let veil_a = (ce.presence * 0.96).clamp(0.0, 0.98);
+            c.fill_rounded_rect(geo.primary.inset(1.0), (geo.corner_radius - 1.0).max(2.0), p.shell_bg.with_alpha(veil_a));
+        }
     }
+
+    if let Some(ce) = center_eyes_vis {
+        draw_aya_center_eyes(c, geo.primary, ce, state.settings.scale_percent);
+    }
+
+    // Partikel selebrasi drop file hijau-putih di sekitar kapsul
+    draw_drop_burst_particles(c, geo.primary, state, p);
 
     // Gaya 2 (`SideWing`): kapsul idle utama UTUH 100%, sayap mini OLED identik mekar tepat di sebelah kanan!
     let mut secondary_bounds = geo.secondary;
@@ -647,6 +839,7 @@ fn mood_visuals(mood: CompanionMood, p: &ThemePalette) -> (Rgba, IconKind) {
         CompanionMood::EyeRest => (Rgba::from_hex(0x7D7AFF, 1.0), IconKind::Eye),
         CompanionMood::Pomodoro => (p.accent_amber, IconKind::Timer),
         CompanionMood::BatteryLow => (p.accent_red, IconKind::BatteryBolt),
+        CompanionMood::WindowsNotif => (p.accent_blue, IconKind::Bell),
     }
 }
 
@@ -1034,5 +1227,85 @@ fn translate_idle(geo: IdleGeometry, dx: f32, dy: f32) -> IdleGeometry {
         slot_left: geo.slot_left.translate(dx, dy),
         slot_center: geo.slot_center.translate(dx, dy),
         slot_right: geo.slot_right.translate(dx, dy),
+    }
+}
+
+fn scale_rect_centered(r: RectF, factor: f32, pin_top: bool) -> RectF {
+    let nw = r.w * factor;
+    let nh = r.h * factor;
+    let nx = r.center_x() - nw * 0.5;
+    let ny = if pin_top { r.y } else { r.center_y() - nh * 0.5 };
+    RectF::new(nx, ny, nw, nh)
+}
+
+/// Menggambar Center-Stage `IdleEyes` khas Aya Notch (2 pil putih `#FAFAFA` `7x15 DIP`, jarak 22 DIP,
+/// kedip kosinus 280 ms, lirik halus, dan setiap kunjungan ke-3 berubah jadi senyum lengkung `^ ^` + `"Hai!"`).
+fn draw_aya_center_eyes(c: &Canvas<'_>, rect: RectF, ce: CenterEyesRender, scale_pct: u16) {
+    let scale = (f32::from(scale_pct) / 100.0) * (rect.h / 34.0).clamp(0.68, 1.15);
+    let alpha = ce.presence.clamp(0.0, 1.0);
+    let white = Rgba::from_hex(0xFAFAFA, alpha);
+
+    let shift_for_hai = if ce.show_smile_hai { -14.0 * scale * ce.smile_alpha } else { 0.0 };
+    let gaze_dx = ce.gaze_x * 4.5 * scale;
+    let center_x = rect.center_x() + shift_for_hai + gaze_dx;
+    let center_y = rect.center_y() + ce.y_offset_dip * scale;
+    let eye_gap = 22.0 * scale;
+    let lx = center_x - eye_gap * 0.5;
+    let rx = center_x + eye_gap * 0.5;
+
+    if ce.show_smile_hai && ce.smile_alpha > 0.45 {
+        // Lengkungan senyum `^ ^` (radius 6.2 DIP, garis tebal 3.2 DIP) + teks putih "Hai!" di kanan
+        let r_arc = 5.8 * scale;
+        let sw = (3.2 * scale).clamp(2.2, 4.0);
+        let sa = (ce.smile_alpha * alpha).clamp(0.0, 1.0);
+        let col = Rgba::from_hex(0xFAFAFA, sa);
+        c.draw_smile_arc(lx, center_y, r_arc, sw, col);
+        c.draw_smile_arc(rx, center_y, r_arc, sw, col);
+        let tx = rx + r_arc + 7.0 * scale;
+        c.draw_text(
+            "Hai!",
+            RectF::new(tx, rect.y + ce.y_offset_dip * scale * 0.5, 42.0 * scale, rect.h),
+            (11.0 * scale).clamp(9.5, 13.5),
+            TextWeight::Bold,
+            TextAlign::Left,
+            col,
+        );
+    } else {
+        // Dua pil vertikal putih OLED 7 x 15 DIP
+        let ew = 7.0 * scale;
+        let eh = (15.0 * scale * ce.height_scale * ce.blink_openness).max(1.8 * scale);
+        let rad = (eh * 0.5).min(3.5 * scale);
+        for ex in [lx, rx] {
+            c.fill_rounded_rect(
+                RectF::new(ex - ew * 0.5, center_y - eh * 0.5, ew, eh),
+                rad,
+                white,
+            );
+        }
+    }
+}
+
+/// Menggambar 10 partikel selebrasi hijau-putih saat pengguna menjatuhkan berkas ke Notch.
+fn draw_drop_burst_particles(c: &Canvas<'_>, rect: RectF, state: &ShellState, p: &ThemePalette) {
+    let Some(t) = state.tactile.drop_burst_progress() else {
+        return;
+    };
+    let alpha = (1.0 - t).powf(1.4).clamp(0.0, 1.0);
+    if alpha <= 0.02 {
+        return;
+    }
+    let ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+    let cx = rect.center_x();
+    let cy = rect.center_y();
+    for pt_p in TactileCapsuleState::drop_particles() {
+        let dist = pt_p.speed_dip * ease + (rect.w * 0.28 * pt_p.angle_rad.cos().abs());
+        let px = cx + pt_p.angle_rad.cos() * dist;
+        let py = (cy + pt_p.angle_rad.sin() * (pt_p.speed_dip * 0.72 * ease)).max(2.0);
+        let col = if pt_p.green {
+            p.accent_green.with_alpha(alpha)
+        } else {
+            Rgba::from_hex(0xFFFFFF, alpha * 0.92)
+        };
+        c.fill_circle(px, py, pt_p.radius * (1.0 - 0.35 * t), col);
     }
 }

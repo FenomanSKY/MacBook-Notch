@@ -785,6 +785,93 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     s50.companion.breath_phase = 1.2;
     out.push(("50-auto-bloom-morph-mid", s50, 440.0, 60.0));
 
+    // 51: Animasi Startup Cursive `"hello"` ala Aya Notch (372x46 DIP, progres 100%)
+    let mut s51 = ShellState::new(Settings::default());
+    s51.music_playing = false;
+    s51.intro_hello.start();
+    s51.intro_hello.elapsed_ms = 3_600;
+    out.push(("51-aya-intro-hello", s51, 460.0, 72.0));
+
+    // 52: Center-Stage `IdleEyes` + Senyum `^ ^` "Hai!" khas Aya Notch (kunjungan ke-3)
+    let mut s52 = ShellState::new(Settings::default());
+    s52.music_playing = false;
+    s52.center_eyes.trigger_now(true);
+    s52.center_eyes.elapsed_ms = 1_650;
+    out.push(("52-aya-center-eyes-hai", s52, 360.0, 64.0));
+
+    // 53: Popup Notifikasi Windows Nyata di Kapsul Idle (tetap muncul meski Banner Win mati)
+    let mut s53 = ShellState::new(Settings {
+        hide_windows_banners: true,
+        notif_windows_enabled: true,
+        ..Settings::default()
+    });
+    s53.music_playing = false;
+    s53.companion
+        .trigger_windows_notif("WhatsApp", "Rina", "File desain sudah beres ya!");
+    s53.companion.speech_spring.snap(1.0);
+    s53.companion.speech_reveal = 1.0;
+    out.push(("53-windows-notif-popup-idle", s53, 440.0, 64.0));
+
+    // 54: Halaman Pusat Notifikasi Windows Pro (Filter Semua/Belum/Pesan/Sistem + daftar real)
+    let mut s54 = ShellState::new(Settings {
+        last_page: NotchPage::Tools,
+        hide_windows_banners: true,
+        ..Settings::default()
+    });
+    s54.set_expanded(true);
+    s54.expand_spring.snap(1.0);
+    s54.tools_filter = 0;
+    s54.on_windows_notifications(Vec::new(), true);
+    s54.on_windows_notifications(
+        vec![
+            notch_core::notifications::WindowsNotificationItem {
+                id: 901,
+                app_id: "5319275A.WhatsAppDesktop!App".into(),
+                app_name: "WhatsApp".into(),
+                title: "Rina".into(),
+                body: "File desain sudah beres ya!".into(),
+                arrival_unix_ms: 1_795_726_018_000,
+                category: notch_core::notifications::WindowsNotifCategory::Message,
+                unread: true,
+            },
+            notch_core::notifications::WindowsNotificationItem {
+                id: 902,
+                app_id: "com.squirrel.Discord.Discord".into(),
+                app_name: "Discord".into(),
+                title: "Tim Dev".into(),
+                body: "Build rilis hijau 100%".into(),
+                arrival_unix_ms: 1_795_726_000_000,
+                category: notch_core::notifications::WindowsNotifCategory::Message,
+                unread: true,
+            },
+        ],
+        false,
+    );
+    s54.companion.dismiss_speech();
+    s54.companion.speech_spring.snap(0.0);
+    out.push(("54-windows-notif-center-pro", s54, 520.0, 232.0));
+
+    // 55: Live Lyrics Ticker di Kapsul Idle ala Aya Notch Pro
+    let mut s55 = ShellState::new(Settings {
+        idle_lyrics_enabled: true,
+        ..Settings::default()
+    });
+    s55.music_playing = true;
+    s55.music_position_ms = 62_000;
+    s55.lyric_slide.slide_t = 1.0;
+    out.push(("55-live-lyrics-idle-ticker", s55, 440.0, 64.0));
+
+    // 56: Utilitas + Strip Color Picker Pro (HEX/RGB/WCAG Aa + 5 warna terakhir)
+    let mut s56 = ShellState::new(Settings {
+        last_page: NotchPage::Tools,
+        ..Settings::default()
+    });
+    s56.set_expanded(true);
+    s56.expand_spring.snap(1.0);
+    s56.tools_filter = 1;
+    s56.record_picked_color("#004FF5");
+    out.push(("56-tools-color-pro-bar", s56, 520.0, 232.0));
+
     out
 }
 
@@ -796,7 +883,7 @@ mod tests {
     fn headless_warp_renders_all_14_scenarios_with_zero_overlap_and_clean_alpha() {
         let dir = std::env::temp_dir().join("macbook_notch_v2_warp_qa");
         let reports = render_all_qa_snapshots(&dir).expect("WARP QA snapshot suite");
-        assert_eq!(reports.len(), 100, "50 scenarios x 2 DPI (100% & 150%)");
+        assert_eq!(reports.len(), 112, "56 scenarios x 2 DPI (100% & 150%)");
 
         for rep in &reports {
             assert!(

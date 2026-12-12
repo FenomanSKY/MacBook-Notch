@@ -680,14 +680,14 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
         }
         app.render_main();
         app.sync_pro_windows();
-        if app.state.companion.is_speaking() {
+        if app.state.companion.is_speaking() || app.state.intro_hello.active {
             app.wake_animation();
         } else {
             app.sync_living_idle_timer();
         }
         if open_settings_on_start {
             app.open_settings_window();
-        } else if !app.state.companion.is_speaking() {
+        } else if !app.state.companion.is_speaking() && !app.state.intro_hello.active {
             app.trim_idle_memory();
         }
     });
@@ -726,6 +726,7 @@ impl AppRuntime {
             "{} berkas ditambahkan ke Rak File",
             dropped.len()
         ));
+        self.state.on_files_dropped_feedback();
         self.state.set_expanded(true);
         self.sensors.set_expanded(true);
         self.sync_expanded_watchers();
@@ -1184,7 +1185,9 @@ impl AppRuntime {
             self.state.lyrics_lines = lines;
             changed = true;
         }
-        if self.state.settings.lyrics_enabled && self.state.music_playing {
+        if (self.state.settings.lyrics_enabled || self.state.settings.idle_lyrics_enabled)
+            && self.state.music_playing
+        {
             let key = format!("{}|{}", self.state.music_title, self.state.music_artist);
             if key != self.last_lyrics_req && !self.state.music_title.is_empty() {
                 self.last_lyrics_req = key;
@@ -1204,7 +1207,7 @@ impl AppRuntime {
             changed = true;
         }
         if let Some(hex) = snap.picked_color_hex {
-            self.state.last_picked_color_hex = hex;
+            self.state.record_picked_color(&hex);
             changed = true;
         }
         if self.state.lan_transfer_active != snap.lan_active {
@@ -1315,6 +1318,12 @@ impl AppRuntime {
         if let Some(saved) = snap.voice_memo_saved {
             self.state.last_voice_memo = saved;
             changed = true;
+        }
+        if let Some((notifs, is_initial)) = snap.windows_notifications {
+            if self.state.on_windows_notifications(notifs, is_initial) {
+                self.wake_animation();
+                changed = true;
+            }
         }
         if let Some(toast) = snap.toast_message {
             self.state.status_toast = Some(toast);
@@ -1754,6 +1763,32 @@ impl AppRuntime {
 
         let dirty = self.state.dispatch(action);
         self.save_settings_if_needed(dirty);
+        if matches!(
+            action,
+            UiAction::ToggleLyricsMode | UiAction::ToggleIdleLyrics | UiAction::ToggleFloatingLyrics
+        ) && self.state.music_playing
+            && !self.state.music_title.is_empty()
+        {
+            self.last_lyrics_req.clear();
+            self.sensors.send(SensorCommand::FetchLyrics {
+                title: self.state.music_title.clone(),
+                artist: self.state.music_artist.clone(),
+            });
+        }
+        if matches!(action, UiAction::SelectRecentColor(_)) {
+            self.sensors
+                .send(SensorCommand::CopyClipboard(self.state.last_picked_color_hex.clone()));
+        }
+        if matches!(
+            action,
+            UiAction::PreviewIntroHello
+                | UiAction::PreviewCenterEyesHai
+                | UiAction::CompanionTestWindowsNotif
+                | UiAction::ToggleInlinePrompter
+                | UiAction::PrompterTogglePlay
+        ) {
+            self.wake_animation();
+        }
         if matches!(action, UiAction::OpenGuardSettings | UiAction::OpenLauncherSettings) {
             self.open_settings_window();
             if matches!(action, UiAction::OpenLauncherSettings) {
@@ -2422,7 +2457,8 @@ unsafe extern "system" fn main_wnd_proc(
                     if inside {
                         let woke_bloom = app.state.wake_from_idle_bloom();
                         let woke_peek = app.state.companion.on_hover_peek(app.state.settings.show_idle_blink);
-                        if woke_bloom || woke_peek {
+                        let woke_tac = app.state.tactile.set_hovered(true);
+                        if woke_bloom || woke_peek || woke_tac {
                             app.wake_animation();
                             app.render_main();
                         }
@@ -2431,6 +2467,9 @@ unsafe extern "system" fn main_wnd_proc(
                         }
                     } else {
                         app.cancel_hover_expand_timer();
+                        if app.state.tactile.set_hovered(false) {
+                            app.wake_animation();
+                        }
                     }
                 } else {
                     app.cancel_hover_close_timer();
@@ -2448,6 +2487,9 @@ unsafe extern "system" fn main_wnd_proc(
             with_app(|app| {
                 app.tracking_mouse = false;
                 app.cancel_hover_expand_timer();
+                if app.state.tactile.set_hovered(false) {
+                    app.wake_animation();
+                }
                 let had_hover = app.state.hovered_action.take().is_some();
                 if app.state.expanded
                     && !app.state.settings.pinned
@@ -2477,6 +2519,8 @@ unsafe extern "system" fn main_wnd_proc(
                 } else {
                     let (sx, sy) = cursor_screen_dip(app.dpi);
                     app.state.on_idle_pointer_down(sx, sy);
+                    app.wake_animation();
+                    app.render_main();
                     true
                 }
             })
@@ -3680,7 +3724,7 @@ unsafe extern "system" fn colorpick_wnd_proc(
                 if let Some(cp) = app.pro_wins.colorpick.take() {
                     let _ = ShowWindow(cp.slot.hwnd, SW_HIDE);
                     let _ = DestroyWindow(cp.slot.hwnd);
-                    app.state.last_picked_color_hex = cp.last_hex.clone();
+                    app.state.record_picked_color(&cp.last_hex);
                     app.state.last_picked_rgb = cp.last_rgb;
                     app.sensors.send(SensorCommand::CopyClipboard(cp.last_hex.clone()));
                     app.state.status_toast = Some(format!("Warna {} disalin ke clipboard", cp.last_hex));

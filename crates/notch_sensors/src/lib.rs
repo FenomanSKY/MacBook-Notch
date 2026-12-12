@@ -13,6 +13,7 @@ pub mod hub;
 pub mod lan_transfer;
 pub mod media_win;
 pub mod net_win;
+pub mod notifications_win;
 pub mod privacy_win;
 pub mod snip_ocr_win;
 pub mod system_win;
@@ -25,6 +26,7 @@ use notch_core::dock::{
 };
 use notch_core::guard::{GuardAlert, GuardDoc};
 use notch_core::navigation::{AudioAppEntry, DownloadStatusItem, LauncherAppItem, LyricLine};
+use notch_core::notifications::WindowsNotificationItem;
 use notch_core::screentime::ScreenTimeDay;
 use notch_core::settings::{AiPromptMode, AmbientSoundKind, TonePreset};
 use std::collections::BTreeMap;
@@ -177,5 +179,6 @@ pub struct SensorSnapshot {
     pub widget_photo: Option<Arc<BgraBitmap>>,
     pub voice_memo_recording: bool,
     pub voice_memo_saved: Option<String>,
+    pub windows_notifications: Option<(Vec<WindowsNotificationItem>, bool)>,
     pub toast_message: Option<String>,
 }

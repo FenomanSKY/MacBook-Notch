@@ -1,5 +1,9 @@
-// [Diubah oleh Gemini - 2026-12-12] Auto-Idle Bloom morph + BloomPulse identik Glass Island (bass 20-150Hz + onset flash + wide-band energy adaptive floor)
+// [Diubah oleh Gemini - 2026-12-12] Notifikasi Windows WPN nyata + Animasi Idle Aya Notch (IntroHello, CenterEyes+Hai!, Tactile Squish/Bounce, PeriodicPeek) + Fitur Pro (Live Lyrics Ticker, Color Pro, Task Focus, Inline Prompter)
 
+use crate::aya_idle::{
+    AmbientCenterEyesState, IntroHelloState, LyricSlideState, PeriodicPeekState,
+    TactileCapsuleState,
+};
 use crate::bloom::{BloomPulse, MediaBeatSample};
 use crate::calendar_id::{
     default_ics_path, format_next_holiday, load_local_ics, CalendarEvent, ClipboardVault, FileShelf,
@@ -19,6 +23,10 @@ use crate::i18n::{page_label, t, TextKey};
 use crate::interaction::{DragDodgeController, ReleaseOutcome};
 use crate::layout::RectF;
 use crate::notes::NotesVault;
+use crate::notifications::{
+    is_whatsapp_call_notification, NotifFilterTab, NotificationCenterState,
+    WindowsNotificationItem,
+};
 use crate::physics::{Spring1D, SpringConfig};
 use crate::prayer::{
     calculate_kemenag, PrayerSchedule, DEFAULT_LAT_DEG, DEFAULT_LON_DEG, DEFAULT_TZ_HOURS,
@@ -373,13 +381,28 @@ pub enum UiAction {
     ToggleNotifTypingCare,
     ToggleNotifMusic,
     ToggleNotifWellnessBattery,
+    ToggleNotifWindows,
     CompanionTestGreeting,
     CompanionTestPrayerReminder,
     CompanionTestTypingCare,
     CompanionTestMusic,
     CompanionTestWater,
+    CompanionTestWindowsNotif,
     CycleIdleBloomDelay,
     PreviewIdleBloom,
+    // --- Pusat Notifikasi Windows Nyata, Animasi Idle Aya Notch & Fitur Pro ---
+    NotifSetFilter(NotifFilterTab),
+    NotifMarkAllRead,
+    NotifMarkRead(u64),
+    NotifDismiss(u64),
+    NotifClearAll,
+    PreviewIntroHello,
+    PreviewCenterEyesHai,
+    ToggleIdleLyrics,
+    StartTaskFocus(usize),
+    SelectRecentColor(usize),
+    ToggleInlinePrompter,
+    PrompterReset,
     QuitApp,
 }
 
@@ -523,6 +546,18 @@ pub struct ShellState {
     pub caps_lock_hud_ticks: u8,
     pub drop_tray_armed: bool,
     pub companion: CompanionState,
+    // --- Pusat Notifikasi Windows Nyata (wpndatabase.db) ---
+    pub notif_center: NotificationCenterState,
+    // --- Animasi Idle Hasil Bedah Aya Notch ---
+    pub intro_hello: IntroHelloState,
+    pub center_eyes: AmbientCenterEyesState,
+    pub tactile: TactileCapsuleState,
+    pub periodic_peek: PeriodicPeekState,
+    pub lyric_slide: LyricSlideState,
+    // --- Fitur Aya Notch Pro (Color Pro recent, Task Focus, Inline Prompter) ---
+    pub recent_picked_colors: Vec<String>,
+    pub active_focus_task: Option<String>,
+    pub inline_prompter_view: bool,
     // --- Auto-Idle Bloom Morph & Envelope Beat Equalizer Glass Island ---
     pub idle_bloom_active: bool,
     pub idle_bloom_spring: Spring1D,
@@ -732,6 +767,21 @@ impl ShellState {
             caps_lock_hud_ticks: 0,
             drop_tray_armed: false,
             companion: CompanionState::default(),
+            notif_center: NotificationCenterState::default(),
+            intro_hello: IntroHelloState::default(),
+            center_eyes: AmbientCenterEyesState::default(),
+            tactile: TactileCapsuleState::default(),
+            periodic_peek: PeriodicPeekState::default(),
+            lyric_slide: LyricSlideState::default(),
+            recent_picked_colors: vec![
+                "#004FF5".to_string(),
+                "#30D158".to_string(),
+                "#FF9F0A".to_string(),
+                "#BF5AF2".to_string(),
+                "#FF453A".to_string(),
+            ],
+            active_focus_task: None,
+            inline_prompter_view: false,
             idle_bloom_active: false,
             idle_bloom_spring: Spring1D::new(0.0),
             bloom_beat_level: 0.35,
@@ -758,10 +808,12 @@ impl ShellState {
         let next_prayer = prayer_schedule.format_next(now.time());
         let active_page = settings.last_page;
         let streak_days = wellness.streak_days;
+        let mut intro_hello = IntroHelloState::default();
+        if settings.show_startup_greeting && !settings.reduced_motion {
+            intro_hello.start();
+        }
         let companion = CompanionState::new(
-            settings.show_startup_greeting
-                && settings.show_idle_blink
-                && settings.notif_greeting_enabled,
+            false,
             now.time(),
             settings.language,
         );
@@ -892,6 +944,15 @@ impl ShellState {
             caps_lock_hud_ticks: 0,
             drop_tray_armed: false,
             companion,
+            notif_center: NotificationCenterState::default(),
+            intro_hello,
+            center_eyes: AmbientCenterEyesState::default(),
+            tactile: TactileCapsuleState::default(),
+            periodic_peek: PeriodicPeekState::default(),
+            lyric_slide: LyricSlideState::default(),
+            recent_picked_colors: vec!["#0A84FF".to_string()],
+            active_focus_task: None,
+            inline_prompter_view: false,
             idle_bloom_active: false,
             idle_bloom_spring: Spring1D::new(0.0),
             bloom_beat_level: 0.0,
@@ -965,7 +1026,84 @@ impl ShellState {
         let woke = self.companion.tick_second(ctx);
         self.blink_phase = 1.0 - self.companion.blink_openness;
         let bloom_changed = self.evaluate_idle_bloom_second(user_idle_secs, input_active_this_sec);
-        woke || bloom_changed
+        let shape = self.settings.effective_shape();
+        let can_peek = !self.expanded
+            && self.drag.can_expand_menu()
+            && !self.companion.is_speaking()
+            && !self.intro_hello.active
+            && self.settings.show_idle_blink
+            && !self.settings.reduced_motion;
+        let is_thin = shape == NotchShape::ThinNotch && !self.idle_bloom_active;
+        let is_minimal_quiet =
+            shape == NotchShape::Minimal && !self.music_playing && self.bloom_beat_level < 0.08;
+        let peek_changed = self
+            .periodic_peek
+            .tick_second(is_thin, is_minimal_quiet, can_peek);
+        let can_center_eyes = can_peek
+            && !self.idle_bloom_active
+            && !self.music_playing
+            && !self.cam_active
+            && !self.mic_active
+            && shape != NotchShape::Minimal
+            && shape != NotchShape::DualNotch;
+        let eyes_woke = self
+            .center_eyes
+            .tick_cooldown_second(can_center_eyes, self.settings.reduced_motion);
+        woke || bloom_changed || peek_changed || eyes_woke
+    }
+
+    /// Menerima batch notifikasi Toast Windows nyata dari `wpndatabase.db` (`notch_sensors`).
+    /// Mengembalikan `true` jika ada perubahan state/popup yang perlu segera dirender ulang.
+    pub fn on_windows_notifications(
+        &mut self,
+        items: Vec<WindowsNotificationItem>,
+        is_initial_backlog: bool,
+    ) -> bool {
+        let prev_len = self.notif_center.items.len();
+        let prev_unread = self.unread_notifications;
+        let newly = self.notif_center.ingest_batch(items, is_initial_backlog);
+        self.unread_notifications = self.notif_center.unread_count();
+        self.last_bloom_unread = self.unread_notifications;
+
+        if !is_initial_backlog && !newly.is_empty() {
+            self.wake_from_idle_bloom();
+            self.center_eyes.cancel();
+            self.periodic_peek.cancel();
+            for item in &newly {
+                if is_whatsapp_call_notification(
+                    &item.app_id,
+                    &item.app_name,
+                    &item.title,
+                    &item.body,
+                ) {
+                    self.wa_incoming_caller = Some(item.title.clone());
+                }
+            }
+            if let Some(newest) = newly.last() {
+                if !self.quiet_mode && self.settings.notif_windows_enabled {
+                    self.companion
+                        .trigger_windows_notif(&newest.app_name, &newest.title, &newest.body);
+                }
+            }
+            return true;
+        }
+        self.notif_center.items.len() != prev_len || self.unread_notifications != prev_unread
+    }
+
+    /// Mencatat warna HEX hasil Color Picker ke riwayat 6 warna terakhir (Color Picker Pro).
+    pub fn record_picked_color(&mut self, hex: &str) {
+        let norm = hex.trim().to_uppercase();
+        if norm.len() == 7 && norm.starts_with('#') {
+            self.last_picked_color_hex = norm.clone();
+            self.recent_picked_colors.retain(|c| c != &norm);
+            self.recent_picked_colors.insert(0, norm);
+            self.recent_picked_colors.truncate(6);
+        }
+    }
+
+    /// Memicu partikel selebrasi + recoil elastis saat file dijatuhkan ke Notch.
+    pub fn on_files_dropped_feedback(&mut self) {
+        self.tactile.trigger_drop_burst();
     }
 
     /// Apakah mode visual Garis Cahaya Bloom hijau sedang tampil (baik manual `Minimal` maupun Auto-Idle Bloom).
@@ -1093,6 +1231,9 @@ impl ShellState {
         }
         if open {
             self.wake_from_idle_bloom();
+            self.intro_hello.cancel();
+            self.center_eyes.cancel();
+            self.periodic_peek.cancel();
         }
         self.expanded = open;
         self.expand_spring.set_target(if open { 1.0 } else { 0.0 });
@@ -1113,6 +1254,7 @@ impl ShellState {
     }
 
     pub fn on_hover_enter(&mut self) {
+        self.tactile.set_hovered(true);
         if !self.settings.click_to_open && self.drag.can_expand_menu() {
             self.set_expanded(true);
         }
@@ -1127,6 +1269,7 @@ impl ShellState {
     /// Otomatis menutup panel saat kursor meninggalkan area notch (termasuk saat `click_to_open=true`),
     /// kecuali bila sedang disematkan (`pinned`), mengetik input inline, atau menampilkan peringatan Focus Guard.
     pub fn on_hover_leave(&mut self) {
+        self.tactile.set_hovered(false);
         if self.expanded
             && !self.settings.pinned
             && !self.drag.is_dragging()
@@ -1198,7 +1341,11 @@ impl ShellState {
 
     pub fn on_idle_pointer_down(&mut self, screen_x: f32, screen_y: f32) {
         self.wake_from_idle_bloom();
+        self.intro_hello.cancel();
+        self.center_eyes.cancel();
+        self.periodic_peek.cancel();
         if !self.expanded {
+            self.tactile.set_pressed(true);
             self.drag
                 .pointer_down(screen_x, screen_y, self.settings.drag_aside_enabled);
         }
@@ -1223,6 +1370,7 @@ impl ShellState {
     }
 
     pub fn on_idle_pointer_up(&mut self) -> ReleaseOutcome {
+        self.tactile.set_pressed(false);
         let outcome = self.drag.pointer_up(self.settings.drag_return_delay_ms);
         if outcome == ReleaseOutcome::CleanClick {
             if let Some(target_page) = self.companion.dismiss_speech() {
@@ -2096,6 +2244,113 @@ impl ShellState {
                     Some("Mode Auto-Bloom aktif — gerakkan mouse/ketik untuk kembali jadi Notch".into());
                 false
             }
+            UiAction::ToggleNotifWindows => {
+                self.settings.notif_windows_enabled = !self.settings.notif_windows_enabled;
+                true
+            }
+            UiAction::CompanionTestWindowsNotif => {
+                self.settings.pinned = false;
+                self.expanded = false;
+                self.expand_spring.set_target(0.0);
+                let sample = WindowsNotificationItem {
+                    id: now_ms(),
+                    app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
+                    app_name: "WhatsApp".into(),
+                    title: "Rina".into(),
+                    body: "File desainnya sudah beres ya!".into(),
+                    arrival_unix_ms: now_ms(),
+                    category: crate::notifications::WindowsNotifCategory::Message,
+                    unread: true,
+                };
+                self.on_windows_notifications(vec![sample], false);
+                false
+            }
+            UiAction::NotifSetFilter(tab) => {
+                self.notif_center.filter = tab;
+                false
+            }
+            UiAction::NotifMarkAllRead => {
+                self.notif_center.mark_all_read();
+                self.unread_notifications = 0;
+                false
+            }
+            UiAction::NotifMarkRead(id) => {
+                self.notif_center.mark_read(id);
+                self.unread_notifications = self.notif_center.unread_count();
+                false
+            }
+            UiAction::NotifDismiss(id) => {
+                self.notif_center.dismiss(id);
+                self.unread_notifications = self.notif_center.unread_count();
+                false
+            }
+            UiAction::NotifClearAll => {
+                self.notif_center.clear_all();
+                self.unread_notifications = 0;
+                false
+            }
+            UiAction::PreviewIntroHello => {
+                self.settings.pinned = false;
+                self.expanded = false;
+                self.expand_spring.set_target(0.0);
+                self.companion.dismiss_speech();
+                self.drag.reset_home();
+                self.intro_hello.start();
+                false
+            }
+            UiAction::PreviewCenterEyesHai => {
+                self.settings.pinned = false;
+                self.expanded = false;
+                self.expand_spring.set_target(0.0);
+                self.companion.dismiss_speech();
+                self.drag.reset_home();
+                self.intro_hello.cancel();
+                self.center_eyes.trigger_now(true);
+                false
+            }
+            UiAction::ToggleIdleLyrics => {
+                self.settings.idle_lyrics_enabled = !self.settings.idle_lyrics_enabled;
+                if self.settings.idle_lyrics_enabled {
+                    self.settings.lyrics_enabled = true;
+                }
+                true
+            }
+            UiAction::StartTaskFocus(idx) => {
+                let task_title = self
+                    .notes
+                    .active_note()
+                    .and_then(|note| note.tasks.get(idx))
+                    .map(|task| task.text.clone());
+                if let Some(title) = task_title {
+                    self.active_focus_task = Some(title.clone());
+                    if !self.wellness.pomodoro_running {
+                        self.wellness.toggle_pomodoro();
+                    }
+                    self.active_page = NotchPage::Focus;
+                    self.focus_sub_tab = 0;
+                    self.set_expanded(true);
+                    self.status_toast = Some(format!("Fokus dimulai: {title}"));
+                }
+                false
+            }
+            UiAction::SelectRecentColor(idx) => {
+                if let Some(hex) = self.recent_picked_colors.get(idx).cloned() {
+                    self.last_picked_color_hex = hex.clone();
+                    self.status_toast = Some(format!("Warna {hex} dipilih"));
+                }
+                false
+            }
+            UiAction::ToggleInlinePrompter => {
+                self.inline_prompter_view = !self.inline_prompter_view;
+                self.active_page = NotchPage::Tools;
+                self.tools_filter = 1;
+                self.set_expanded(true);
+                false
+            }
+            UiAction::PrompterReset => {
+                self.prompter.scroll_px = 0.0;
+                false
+            }
             UiAction::SubmitInlineInput
             | UiAction::DockCloseItem(_)
             | UiAction::DockMinimizeItem(_)
@@ -2158,12 +2413,41 @@ impl ShellState {
             .map(|l| l.text.as_str())
     }
 
+    /// Mengembalikan jendela 3 baris lirik `(sebelumnya, aktif, berikutnya)` untuk tampilan Inline Synchronized Lyrics ala Aya Notch Pro.
+    pub fn current_lyric_window(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        if self.lyrics_lines.is_empty() {
+            return (None, None, None);
+        }
+        let pos = self.music_position_ms;
+        let idx = self
+            .lyrics_lines
+            .iter()
+            .rposition(|l| l.at_ms <= pos)
+            .unwrap_or(0);
+        let prev = idx.checked_sub(1).and_then(|i| self.lyrics_lines.get(i)).map(|l| l.text.as_str());
+        let cur = self.lyrics_lines.get(idx).map(|l| l.text.as_str());
+        let next = self.lyrics_lines.get(idx + 1).map(|l| l.text.as_str());
+        (prev, cur, next)
+    }
+
     /// Maju satu frame animasi; mengembalikan `true` jika perlu frame berikutnya (0% CPU saat `false`).
     pub fn tick(&mut self, dt_ms: u32) -> bool {
+        // Spring asimetris terinspirasi Aya Notch: buka underdamped empuk (stiffness 300, damping 24),
+        // tutup critically damped tegas tanpa pantulan (stiffness 520, damping 46).
         let cfg = if self.settings.fast_motion {
             SpringConfig::FAST
+        } else if self.expand_spring.target > self.expand_spring.value {
+            SpringConfig {
+                stiffness: 300.0,
+                damping: 24.5,
+                epsilon: 0.002,
+            }
         } else {
-            SpringConfig::NORMAL
+            SpringConfig {
+                stiffness: 520.0,
+                damping: 46.0,
+                epsilon: 0.002,
+            }
         };
         let exp_moving = self.expand_spring.step(
             (dt_ms as f32) / 1000.0,
@@ -2178,8 +2462,43 @@ impl ShellState {
             SpringConfig::NORMAL,
             self.settings.reduced_motion,
         );
+        let intro_moving = self.intro_hello.tick(dt_ms, self.settings.reduced_motion);
+        let tactile_moving = self.tactile.tick(dt_ms, self.settings.reduced_motion);
+        let peek_moving = self.periodic_peek.tick_frame(dt_ms);
+        let can_center_eyes = !self.expanded
+            && self.drag.can_expand_menu()
+            && !self.companion.is_speaking()
+            && !self.intro_hello.active
+            && !self.idle_bloom_active
+            && !self.music_playing
+            && !self.cam_active
+            && !self.mic_active
+            && self.settings.show_idle_blink
+            && self.settings.effective_shape() != NotchShape::Minimal
+            && self.settings.effective_shape() != NotchShape::DualNotch;
+        let eyes_moving = self.center_eyes.tick(
+            dt_ms,
+            can_center_eyes,
+            None,
+            self.settings.reduced_motion,
+        );
+        if self.music_playing && self.settings.idle_lyrics_enabled {
+            if let Some(line) = self.current_lyric_line().map(str::to_string) {
+                self.lyric_slide.sync_line(&line);
+            }
+        }
+        let lyric_moving = self.lyric_slide.tick(dt_ms, self.settings.reduced_motion);
         self.blink_phase = 1.0 - self.companion.blink_openness;
-        exp_moving || drag_moving || prompter_moving || comp_moving || bloom_moving
+        exp_moving
+            || drag_moving
+            || prompter_moving
+            || comp_moving
+            || bloom_moving
+            || intro_moving
+            || tactile_moving
+            || peek_moving
+            || eyes_moving
+            || lyric_moving
     }
 
     /// Membangun daftar perintah Command Palette (`Ctrl+K`) tersaring dengan fuzzy match ringan.
@@ -2298,6 +2617,24 @@ impl ShellState {
             title: "Floating Lyrics Window".to_string(),
             subtitle: "Jendela lirik melayang LRCLIB".to_string(),
             action: UiAction::ToggleFloatingLyrics,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Uji Intro Cursive 'hello'".to_string(),
+            subtitle: "Animasi startup khas Aya Notch (372 DIP)".to_string(),
+            action: UiAction::PreviewIntroHello,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Uji Mata Idle 'Hai!'".to_string(),
+            subtitle: "Center-Stage IdleEyes + senyum ^ ^ Hai!".to_string(),
+            action: UiAction::PreviewCenterEyesHai,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Uji Notifikasi Windows di Notch".to_string(),
+            subtitle: "Simulasi toast masuk meski Banner Windows mati".to_string(),
+            action: UiAction::CompanionTestWindowsNotif,
             shortcut: "",
         });
         items.push(PaletteCommand {
@@ -2804,5 +3141,67 @@ mod tests {
             "Envelope beat harus memendek halus saat hening: {}",
             st.bloom_beat_level
         );
+    }
+
+    #[test]
+    fn windows_toast_displays_in_notch_even_when_windows_banners_hidden() {
+        let mut st = ShellState::new(Settings {
+            hide_windows_banners: true,
+            notif_windows_enabled: true,
+            ..Settings::default()
+        });
+        // Masuk ke mode Auto-Idle Bloom terlebih dahulu
+        st.idle_bloom_active = true;
+        st.idle_bloom_spring.snap(1.0);
+
+        // Backlog awal tidak boleh memicu popup spam
+        let backlog = WindowsNotificationItem {
+            id: 500,
+            app_id: "Windows.Defender.SecurityCenter".into(),
+            app_name: "Windows Security".into(),
+            title: "Ringkasan".into(),
+            body: "Aman".into(),
+            arrival_unix_ms: 1_700_000_000_000,
+            category: crate::notifications::WindowsNotifCategory::System,
+            unread: true,
+        };
+        st.on_windows_notifications(vec![backlog], true);
+        assert!(st.companion.speech.is_none());
+        assert_eq!(st.unread_notifications, 0);
+
+        // Notifikasi Windows baru masuk (saat ShowBanner=0 menyembunyikan toast Windows!)
+        let fresh = WindowsNotificationItem {
+            id: 501,
+            app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
+            app_name: "WhatsApp".into(),
+            title: "Rina".into(),
+            body: "Sudah sampai?".into(),
+            arrival_unix_ms: 1_700_000_020_000,
+            category: crate::notifications::WindowsNotifCategory::Message,
+            unread: true,
+        };
+        assert!(st.on_windows_notifications(vec![fresh], false));
+        assert_eq!(st.unread_notifications, 1);
+        assert!(!st.idle_bloom_active, "Notif Windows baru wajib membangunkan Auto-Idle Bloom");
+        let speech = st.companion.speech.as_ref().expect("Notif Windows WAJIB muncul di Notch!");
+        assert_eq!(speech.mood, crate::companion::CompanionMood::WindowsNotif);
+        assert!(speech.text.contains("Rina"));
+
+        // Mode Senyap mematikan popup tapi tetap menghitung unread
+        st.companion.dismiss_speech();
+        st.quiet_mode = true;
+        let fresh2 = WindowsNotificationItem {
+            id: 502,
+            app_id: "com.squirrel.Discord.Discord".into(),
+            app_name: "Discord".into(),
+            title: "Tim Dev".into(),
+            body: "Deploy siap".into(),
+            arrival_unix_ms: 1_700_000_040_000,
+            category: crate::notifications::WindowsNotifCategory::Message,
+            unread: true,
+        };
+        st.on_windows_notifications(vec![fresh2], false);
+        assert_eq!(st.unread_notifications, 2);
+        assert!(st.companion.speech.is_none(), "Mode Senyap harus menahan popup");
     }
 }

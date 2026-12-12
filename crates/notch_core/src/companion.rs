@@ -69,6 +69,7 @@ pub enum CompanionMood {
     EyeRest,
     Pomodoro,
     BatteryLow,
+    WindowsNotif,
 }
 
 /// Nada lembut sekali-putar yang diminta companion kepada layer Win32/Audio.
@@ -470,6 +471,52 @@ impl CompanionState {
             Some(NotchPage::System),
             8,
             EyeExpression::Normal,
+        );
+    }
+
+    /// Menampilkan notifikasi Toast Windows nyata secara minimalis di kapsul Notch (0 suara ganda karena Windows sudah membunyikan suaranya).
+    pub fn trigger_windows_notif(&mut self, app_name: &str, title: &str, body: &str) {
+        let app_clean = app_name.trim();
+        let title_clean = title.trim();
+        let body_clean = body.trim();
+
+        let short_app = if app_clean.eq_ignore_ascii_case("WhatsApp") {
+            "WA"
+        } else if app_clean.eq_ignore_ascii_case("Windows Security") {
+            "Win"
+        } else if app_clean.eq_ignore_ascii_case("Free Download Manager") {
+            "FDM"
+        } else {
+            app_clean
+        };
+
+        let raw_text = if !title_clean.is_empty() && !body_clean.is_empty() && !title_clean.eq_ignore_ascii_case(app_clean) {
+            format!("{title_clean}: {body_clean}")
+        } else if !title_clean.is_empty() {
+            title_clean.to_string()
+        } else if !body_clean.is_empty() {
+            body_clean.to_string()
+        } else {
+            format!("Notifikasi {app_clean}")
+        };
+
+        let text = truncate_chars(&raw_text, 30);
+        let micro_src = if !title_clean.is_empty() && !title_clean.eq_ignore_ascii_case(app_clean) {
+            format!("{short_app} · {title_clean}")
+        } else {
+            short_app.to_string()
+        };
+        let micro = truncate_chars(&micro_src, 16);
+        let badge = Some(truncate_chars(short_app, 8));
+
+        self.show_speech(
+            CompanionMood::WindowsNotif,
+            text,
+            micro,
+            badge,
+            Some(NotchPage::Tools),
+            7,
+            EyeExpression::Happy,
         );
     }
 

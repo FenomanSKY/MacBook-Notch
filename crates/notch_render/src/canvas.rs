@@ -363,6 +363,189 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Menggambar busur senyum setengah lingkaran `^` (ujung membulat) untuk ekspresi Center-Stage IdleEyes `"Hai!"`.
+    pub fn draw_smile_arc(&self, cx: f32, cy: f32, radius: f32, stroke_width: f32, color: Rgba) {
+        let r = radius.max(2.0);
+        let Ok(geo) = (unsafe { self.dev.d2d_factory.CreatePathGeometry() }) else {
+            return;
+        };
+        let Ok(sink) = (unsafe { geo.Open() }) else {
+            return;
+        };
+        let start = pt(cx - r, cy + r * 0.25);
+        let end = pt(cx + r, cy + r * 0.25);
+        unsafe {
+            sink.BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: end,
+                size: D2D_SIZE_F {
+                    width: r,
+                    height: r * 0.92,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            let _ = sink.Close();
+        }
+        if let Ok(b) = self.brush(color) {
+            let style = self.round_stroke_style().ok();
+            unsafe {
+                self.dev
+                    .d2d_context
+                    .DrawGeometry(&geo, &b, stroke_width, style.as_ref());
+            }
+        }
+    }
+
+    /// Menggambar goresan pena cursive `"hello"` progresif (`progress: 0.0..=1.0`) dengan spline Catmull-Rom halus & pendar lembut.
+    pub fn draw_cursive_hello(&self, rect: RectF, progress: f32, opacity: f32, color: Rgba) {
+        let prog = progress.clamp(0.0, 1.0);
+        let op = opacity.clamp(0.0, 1.0);
+        if prog <= 0.005 || op <= 0.01 {
+            return;
+        }
+        // Titik kontrol kurva kaligrafi kontinu "h - e - l - l - o" dalam koordinat normalisasi [0..1] x [0..1]
+        const CTRL: &[(f32, f32)] = &[
+            (0.03, 0.72),
+            (0.08, 0.45),
+            (0.135, 0.14),
+            (0.11, 0.08),
+            (0.082, 0.16),
+            (0.072, 0.56),
+            (0.068, 0.84),
+            (0.095, 0.56),
+            (0.148, 0.45),
+            (0.188, 0.56),
+            (0.192, 0.81),
+            (0.245, 0.76),
+            // e
+            (0.285, 0.67),
+            (0.345, 0.56),
+            (0.34, 0.44),
+            (0.295, 0.46),
+            (0.278, 0.65),
+            (0.316, 0.83),
+            (0.39, 0.76),
+            // l1
+            (0.44, 0.50),
+            (0.49, 0.13),
+            (0.468, 0.07),
+            (0.438, 0.17),
+            (0.428, 0.58),
+            (0.442, 0.83),
+            (0.515, 0.77),
+            // l2
+            (0.568, 0.50),
+            (0.618, 0.13),
+            (0.596, 0.07),
+            (0.566, 0.17),
+            (0.556, 0.58),
+            (0.57, 0.83),
+            (0.642, 0.77),
+            // o (oval tertutup rapi dengan ekor keluar kanan atas khas Apple hello)
+            (0.688, 0.62),
+            (0.705, 0.48),
+            (0.765, 0.44),
+            (0.818, 0.52),
+            (0.812, 0.72),
+            (0.752, 0.83),
+            (0.692, 0.74),
+            (0.698, 0.54),
+            (0.752, 0.44),
+            (0.812, 0.49),
+            (0.848, 0.55),
+            (0.925, 0.48),
+        ];
+
+        // Subdivisi Catmull-Rom untuk kurva kaligrafi mulus
+        let mut pts: Vec<(f32, f32)> = Vec::with_capacity(CTRL.len() * 6);
+        let n = CTRL.len();
+        for i in 0..n - 1 {
+            let p0 = CTRL[i.saturating_sub(1)];
+            let p1 = CTRL[i];
+            let p2 = CTRL[i + 1];
+            let p3 = CTRL[(i + 2).min(n - 1)];
+            let steps = 6;
+            for s in 0..steps {
+                let t = s as f32 / steps as f32;
+                let t2 = t * t;
+                let t3 = t2 * t;
+                let x = 0.5
+                    * ((2.0 * p1.0)
+                        + (-p0.0 + p2.0) * t
+                        + (2.0 * p0.0 - 5.0 * p1.0 + 4.0 * p2.0 - p3.0) * t2
+                        + (-p0.0 + 3.0 * p1.0 - 3.0 * p2.0 + p3.0) * t3);
+                let y = 0.5
+                    * ((2.0 * p1.1)
+                        + (-p0.1 + p2.1) * t
+                        + (2.0 * p0.1 - 5.0 * p1.1 + 4.0 * p2.1 - p3.1) * t2
+                        + (-p0.1 + 3.0 * p1.1 - 3.0 * p2.1 + p3.1) * t3);
+                pts.push((rect.x + x * rect.w, rect.y + y * rect.h));
+            }
+        }
+        let last = CTRL[n - 1];
+        pts.push((rect.x + last.0 * rect.w, rect.y + last.1 * rect.h));
+
+        // Hitung total panjang busur lalu bangun path sampai panjang `prog * total`
+        let mut cum = Vec::with_capacity(pts.len());
+        let mut total_len = 0.0_f32;
+        cum.push(0.0);
+        for w in pts.windows(2) {
+            let dx = w[1].0 - w[0].0;
+            let dy = w[1].1 - w[0].1;
+            total_len += (dx * dx + dy * dy).sqrt();
+            cum.push(total_len);
+        }
+        if total_len <= 1.0 {
+            return;
+        }
+        let target_len = total_len * prog;
+
+        let Ok(geo) = (unsafe { self.dev.d2d_factory.CreatePathGeometry() }) else {
+            return;
+        };
+        let Ok(sink) = (unsafe { geo.Open() }) else {
+            return;
+        };
+        unsafe {
+            sink.BeginFigure(pt(pts[0].0, pts[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+            for i in 1..pts.len() {
+                if cum[i] <= target_len {
+                    sink.AddLine(pt(pts[i].0, pts[i].1));
+                } else {
+                    let seg_len = (cum[i] - cum[i - 1]).max(1e-4);
+                    let frac = ((target_len - cum[i - 1]) / seg_len).clamp(0.0, 1.0);
+                    let px = pts[i - 1].0 + (pts[i].0 - pts[i - 1].0) * frac;
+                    let py = pts[i - 1].1 + (pts[i].1 - pts[i - 1].1) * frac;
+                    sink.AddLine(pt(px, py));
+                    break;
+                }
+            }
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            let _ = sink.Close();
+        }
+
+        let stroke_w = (rect.h * 0.115).clamp(2.4, 4.0);
+        let style = self.round_stroke_style().ok();
+        // Lapisan glow lembut di belakang pena + goresan putih OLED tajam di depan
+        if let Ok(glow_b) = self.brush(color.with_alpha(0.24 * op)) {
+            unsafe {
+                self.dev
+                    .d2d_context
+                    .DrawGeometry(&geo, &glow_b, stroke_w * 2.1, style.as_ref());
+            }
+        }
+        if let Ok(main_b) = self.brush(color.with_alpha(0.98 * op)) {
+            unsafe {
+                self.dev
+                    .d2d_context
+                    .DrawGeometry(&geo, &main_b, stroke_w, style.as_ref());
+            }
+        }
+    }
+
     /// Menggambar kontur Apple MacBook Notch dengan kuping cekung 4-busur menyatu bezel atas.
     pub fn draw_attached_notch(
         &self,

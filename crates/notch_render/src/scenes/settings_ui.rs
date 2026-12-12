@@ -531,7 +531,19 @@ fn render_notif_style_settings(
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 25.0),
+        RectF::new(area.x, y, area.w, 23.0),
+        "Notifikasi Windows (muncul di Notch meski Banner Win disembunyikan)",
+        if state.settings.notif_windows_enabled { "Aktif" } else { "Mati" },
+        state.settings.notif_windows_enabled,
+        UiAction::ToggleNotifWindows,
+        None,
+        p,
+    );
+    y += 26.0;
+    draw_toggle_row(
+        c,
+        hits,
+        RectF::new(area.x, y, area.w, 23.0),
         "Waktu Salat (10m sebelum & tepat masuk waktu)",
         if state.settings.prayer_reminder_enabled { "Aktif" } else { "Mati" },
         state.settings.prayer_reminder_enabled,
@@ -539,11 +551,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 29.0;
+    y += 26.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 25.0),
+        RectF::new(area.x, y, area.w, 23.0),
         "Sapaan Idle & 'Hi!' (saat laptop diam tidak dipakai)",
         if state.settings.notif_greeting_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_greeting_enabled,
@@ -551,11 +563,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 29.0;
+    y += 26.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 25.0),
+        RectF::new(area.x, y, area.w, 23.0),
         "Fokus Mengetik, Istirahat Mata 20-20-20 & Pomodoro",
         if state.settings.notif_typing_care_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_typing_care_enabled,
@@ -563,23 +575,23 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 29.0;
+    y += 26.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 25.0),
-        "Musik (bisikan judul ringkas saat ganti lagu)",
+        RectF::new(area.x, y, area.w, 23.0),
+        "Musik (bisikan judul ringkas & lirik live saat ganti lagu)",
         if state.settings.notif_music_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_music_enabled,
         UiAction::ToggleNotifMusic,
         None,
         p,
     );
-    y += 29.0;
+    y += 26.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 25.0),
+        RectF::new(area.x, y, area.w, 23.0),
         "Minum Air per Jam & Peringatan Baterai Lemah",
         if state.settings.notif_wellness_battery_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_wellness_battery_enabled,
@@ -587,19 +599,21 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 33.0;
+    y += 29.0;
 
-    // 3. Baris 5 tombol uji cepat kondisi lapangan langsung di kapsul atas
+    // 3. Baris 6 tombol uji cepat kondisi lapangan + Notifikasi Windows langsung di kapsul atas
     c.draw_text_top(
         "Uji langsung di notch atas:",
         RectF::new(area.x, y, area.w, 15.0),
-        10.8,
+        10.5,
         TextWeight::Medium,
         TextAlign::Left,
         p.text_muted,
     );
-    y += 18.0;
-    let tests: [(&str, UiAction); 5] = [
+    y += 17.0;
+    let bw6 = (area.w - gap * 5.0) / 6.0;
+    let tests: [(&str, UiAction); 6] = [
+        ("Notif Win", UiAction::CompanionTestWindowsNotif),
         ("Salat", UiAction::CompanionTestPrayerReminder),
         ("Idle Hi!", UiAction::CompanionTestGreeting),
         ("Ketik", UiAction::CompanionTestTypingCare),
@@ -607,7 +621,7 @@ fn render_notif_style_settings(
         ("Air", UiAction::CompanionTestWater),
     ];
     for (i, (lbl, act)) in tests.into_iter().enumerate() {
-        let r = RectF::new(area.x + (i as f32) * (bw5 + gap), y, bw5, 24.0);
+        let r = RectF::new(area.x + (i as f32) * (bw6 + gap), y, bw6, 23.0);
         let hov = state.hovered_action == Some(act);
         draw_colored_pill(
             c,
