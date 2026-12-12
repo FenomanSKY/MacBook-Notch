@@ -759,6 +759,28 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     s47.companion.breath_phase = 1.5;
     out.push(("47-living-idle-sleepy-z", s47, 360.0, 60.0));
 
+    // 49: Garis Cahaya Bloom Hijau Murni saat Beat Lagu Tinggi (memanjang penuh)
+    let mut s49 = ShellState::new(Settings {
+        shape: NotchShape::Minimal,
+        hidden_to_line: true,
+        ..Settings::default()
+    });
+    s49.bloom_beat_level = 0.92;
+    s49.companion.breath_phase = 1.5;
+    out.push(("49-bloom-green-beat-high", s49, 380.0, 52.0));
+
+    // 50: Transisi Auto-Idle Bloom (morph pertengahan kapsul OLED -> cahaya bloom hijau)
+    let mut s50 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        ..Settings::default()
+    });
+    s50.music_playing = false;
+    s50.idle_bloom_active = true;
+    s50.idle_bloom_spring.snap(0.52);
+    s50.bloom_beat_level = 0.40;
+    s50.companion.breath_phase = 1.2;
+    out.push(("50-auto-bloom-morph-mid", s50, 380.0, 60.0));
+
     out
 }
 
@@ -770,7 +792,7 @@ mod tests {
     fn headless_warp_renders_all_14_scenarios_with_zero_overlap_and_clean_alpha() {
         let dir = std::env::temp_dir().join("macbook_notch_v2_warp_qa");
         let reports = render_all_qa_snapshots(&dir).expect("WARP QA snapshot suite");
-        assert_eq!(reports.len(), 96, "48 scenarios x 2 DPI (100% & 150%)");
+        assert_eq!(reports.len(), 100, "50 scenarios x 2 DPI (100% & 150%)");
 
         for rep in &reports {
             assert!(

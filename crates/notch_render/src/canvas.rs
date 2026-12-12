@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-08] Fasade gambar Direct2D 1 + DirectWrite (RoundedRect, Concave MacBook Notch 4-busur, StatusRing, Bloom Line, Text)
+// [Diubah oleh Gemini - 2026-12-12] Fasade gambar Direct2D 1 + DirectWrite (+ desain ulang garis cahaya bloom hijau murni berlapis optik responsif beat)
 
 use crate::device::GraphicsDevice;
 use notch_core::dock::BgraBitmap;
@@ -422,38 +422,68 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Menggambar Garis Bloom ala Glass Island saat mode Hide-to-Line aktif (0 mengganggu tab browser).
+    /// Menggambar garis cahaya bloom hijau murni berlapis falloff Gaussian optik (0 cangkang hitam, 0 tepi keras, 0 titik bawah)
+    /// yang memanjang & memendek elastis mengikuti beat lagu dan bernapas halus saat hening.
     pub fn draw_bloom_line(
         &self,
         rect: RectF,
-        line_color: Rgba,
-        accent: Rgba,
         beat_level: f32,
-        has_unread: bool,
+        breath_phase: f32,
+        opacity: f32,
     ) {
-        let boost = beat_level.clamp(0.0, 1.0);
-        // Lapisan halo tipis di bawah garis utama
-        let glow = RectF::new(
-            rect.x - 4.0 * boost,
-            rect.y,
-            rect.w + 8.0 * boost,
-            rect.h + 2.5,
-        );
-        self.fill_rounded_rect(glow, glow.h * 0.5, accent.with_alpha(0.18 + 0.18 * boost));
-        // Cangkang gelap tipis agar kontras di atas tab browser terang maupun gelap
-        self.fill_rounded_rect(rect, rect.h * 0.5, Rgba::from_hex(0x06070A, 0.90));
-        // Inti garis cahaya di tengah
-        let core = RectF::new(
-            rect.x + 6.0,
-            rect.center_y() - 1.4,
-            (rect.w - 12.0).max(16.0),
-            2.8,
-        );
-        self.fill_rounded_rect(core, 1.4, line_color);
-        // Titik notifikasi tepat di tengah (mengikuti perbaikan Glass Island kita)
-        if has_unread {
-            self.fill_circle(rect.center_x(), rect.bottom() + 4.5, 2.5, accent);
+        let op = opacity.clamp(0.0, 1.0);
+        if op <= 0.01 || rect.w <= 4.0 {
+            return;
         }
+        let boost = beat_level.clamp(0.0, 1.0);
+        let breath = 0.5 + 0.5 * breath_phase.sin();
+        let pulse = (0.82 + 0.18 * breath).max(0.86 + 0.14 * boost);
+        let breath_w = if boost < 0.05 { (breath - 0.5) * 10.0 } else { 0.0 };
+
+        let bw = (rect.w + breath_w).max(24.0);
+        let cx = rect.center_x();
+        let cy = rect.center_y();
+        let max_half_y = (cy - 0.5).max(3.0);
+
+        // 9 lapisan falloff eksponensial hijau neon murni -> menciptakan cahaya bloom optik lembut tanpa tepi kapsul kaku
+        const STEPS: usize = 9;
+        let max_spread_x = 8.0 + 13.0 * boost;
+        let max_spread_y = (3.6 + 2.4 * boost).min((max_half_y - 1.4).max(1.8));
+        for i in 0..STEPS {
+            let u = (i as f32) / ((STEPS - 1) as f32); // 0.0 = halo terluar, 1.0 = tepat mengelilingi sinar inti
+            let inv = 1.0 - u;
+            let sx = inv.powf(1.35) * max_spread_x;
+            let sy = inv.powf(1.45) * max_spread_y;
+            let lw = bw + sx * 2.0;
+            let lh = (2.6 + 0.9 * boost + sy * 2.0).min(max_half_y * 2.0);
+            let lr = RectF::new(cx - lw * 0.5, cy - lh * 0.5, lw, lh);
+            let layer_a = (0.018 + 0.072 * u.powf(2.2)) * (0.72 + 0.42 * boost) * pulse * op;
+            let color = if u < 0.55 {
+                Rgba::from_hex(0x00FF6A, layer_a)
+            } else {
+                Rgba::from_hex(0x2EFF88, layer_a)
+            };
+            self.fill_rounded_rect(lr, lh * 0.5, color);
+        }
+
+        // Berkas sinar hijau neon utama
+        let beam_h = (2.6 + 1.05 * boost).min(rect.h.max(3.2));
+        let beam_r = RectF::new(cx - bw * 0.5, cy - beam_h * 0.5, bw, beam_h);
+        self.fill_rounded_rect(
+            beam_r,
+            beam_h * 0.5,
+            Rgba::from_hex(0x28FF7E, (0.94 + 0.06 * boost) * op),
+        );
+
+        // Inti kilau hijau-mint pusat (efek cahaya laser/OLED murni)
+        let core_w = (bw * (0.56 + 0.24 * boost)).max(14.0).min(bw);
+        let core_h = (1.15 + 0.45 * boost).min(beam_h * 0.55);
+        let core_r = RectF::new(cx - core_w * 0.5, cy - core_h * 0.5, core_w, core_h);
+        self.fill_rounded_rect(
+            core_r,
+            core_h * 0.5,
+            Rgba::from_hex(0xD8FFEA, (0.76 + 0.24 * boost) * op),
+        );
     }
 
     /// Menggambar teks tajam DirectWrite dengan dukungan ellipsis & center vertikal.

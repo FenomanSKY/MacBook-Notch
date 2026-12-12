@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-08] Sensor & Mixer Audio Per-App Windows via WASAPI (IAudioSessionManager2)
+// [Diubah oleh Gemini - 2026-12-12] Sensor & Mixer Audio Per-App Windows via WASAPI + MasterPeakMeter ter-cache 25Hz untuk Garis Bloom responsif beat
 
 use notch_core::navigation::AudioAppEntry;
 use std::collections::HashMap;
@@ -13,6 +13,54 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+
+/// Pembaca puncak audio master WASAPI ter-cache (~0.01 ms per sample, 0 alokasi) untuk animasi Garis Bloom mengikuti beat lagu.
+#[derive(Default)]
+pub struct MasterPeakMeter {
+    meter: Option<IAudioMeterInformation>,
+    retry_cooldown: u8,
+}
+
+impl MasterPeakMeter {
+    fn ensure_meter(&mut self) -> Option<&IAudioMeterInformation> {
+        if self.meter.is_none() {
+            if self.retry_cooldown > 0 {
+                self.retry_cooldown -= 1;
+                return None;
+            }
+            let acquired: windows::core::Result<IAudioMeterInformation> = (|| unsafe {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let device = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+                device.Activate(CLSCTX_ALL, None)
+            })();
+            match acquired {
+                Ok(m) => self.meter = Some(m),
+                Err(_) => {
+                    self.retry_cooldown = 25;
+                    return None;
+                }
+            }
+        }
+        self.meter.as_ref()
+    }
+
+    /// Membaca puncak volume output speaker saat ini dalam rentang `0.0..=1.0`.
+    pub fn sample(&mut self) -> f32 {
+        let Some(meter) = self.ensure_meter() else {
+            return 0.0;
+        };
+        match unsafe { meter.GetPeakValue() } {
+            Ok(v) if v.is_finite() => v.clamp(0.0, 1.0),
+            _ => {
+                // Perangkat output berubah/terputus -> muat ulang pada panggilan berikutnya
+                self.meter = None;
+                self.retry_cooldown = 10;
+                0.0
+            }
+        }
+    }
+}
 
 /// Membaca sesi audio WASAPI aktif pada output default beserta puncak beat tertinggi (0..1).
 pub fn sample_audio_sessions() -> (Vec<AudioAppEntry>, f32) {

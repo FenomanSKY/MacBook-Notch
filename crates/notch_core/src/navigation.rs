@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-11] Perbaikan Drag-Aside (blokir false expand saat Holding/Returning) + Idle Companion Interaktif & Pengingat Salat Obrolan
+// [Diubah oleh Gemini - 2026-12-12] Auto-Idle Bloom morph (kapsul -> cahaya bloom hijau saat diam & bangun pada lagu baru/catatan/pengingat/interaksi) + envelope beat bloom dinamis
 
 use crate::calendar_id::{
     default_ics_path, format_next_holiday, load_local_ics, CalendarEvent, ClipboardVault, FileShelf,
@@ -377,6 +377,8 @@ pub enum UiAction {
     CompanionTestTypingCare,
     CompanionTestMusic,
     CompanionTestWater,
+    CycleIdleBloomDelay,
+    PreviewIdleBloom,
     QuitApp,
 }
 
@@ -520,6 +522,14 @@ pub struct ShellState {
     pub caps_lock_hud_ticks: u8,
     pub drop_tray_armed: bool,
     pub companion: CompanionState,
+    // --- Auto-Idle Bloom Morph & Envelope Beat Dinamis ---
+    pub idle_bloom_active: bool,
+    pub idle_bloom_spring: Spring1D,
+    pub bloom_beat_level: f32,
+    bloom_beat_floor: f32,
+    last_bloom_media_key: String,
+    last_bloom_notes_sig: u64,
+    last_bloom_unread: u32,
 }
 
 impl ShellState {
@@ -720,6 +730,13 @@ impl ShellState {
             caps_lock_hud_ticks: 0,
             drop_tray_armed: false,
             companion: CompanionState::default(),
+            idle_bloom_active: false,
+            idle_bloom_spring: Spring1D::new(0.0),
+            bloom_beat_level: 0.35,
+            bloom_beat_floor: 0.08,
+            last_bloom_media_key: String::new(),
+            last_bloom_notes_sig: 0,
+            last_bloom_unread: 2,
         }
     }
 
@@ -872,6 +889,13 @@ impl ShellState {
             caps_lock_hud_ticks: 0,
             drop_tray_armed: false,
             companion,
+            idle_bloom_active: false,
+            idle_bloom_spring: Spring1D::new(0.0),
+            bloom_beat_level: 0.0,
+            bloom_beat_floor: 0.05,
+            last_bloom_media_key: String::new(),
+            last_bloom_notes_sig: 0,
+            last_bloom_unread: 0,
         }
     }
 
@@ -936,12 +960,139 @@ impl ShellState {
         };
         let woke = self.companion.tick_second(ctx);
         self.blink_phase = 1.0 - self.companion.blink_openness;
-        woke
+        let bloom_changed = self.evaluate_idle_bloom_second(user_idle_secs, input_active_this_sec);
+        woke || bloom_changed
+    }
+
+    /// Apakah mode visual Garis Cahaya Bloom hijau sedang tampil (baik manual `Minimal` maupun Auto-Idle Bloom).
+    pub fn is_bloom_visual_active(&self) -> bool {
+        self.settings.effective_shape() == NotchShape::Minimal
+            || self.idle_bloom_active
+            || self.idle_bloom_spring.value > 0.02
+    }
+
+    fn current_bloom_media_key(&self) -> String {
+        if self.music_playing {
+            format!("1|{}|{}", self.music_title.trim(), self.music_artist.trim())
+        } else {
+            "0".to_string()
+        }
+    }
+
+    fn current_notes_sig(&self) -> u64 {
+        let mut h = (self.notes.notes.len() as u64).wrapping_mul(31)
+            ^ (self.notes.active_idx as u64).wrapping_mul(17);
+        for n in &self.notes.notes {
+            h = h.rotate_left(7)
+                ^ n.updated_at
+                ^ ((n.tasks.len() as u64) << 3)
+                ^ u64::from(n.pinned_sticky);
+            for t in &n.tasks {
+                h = h.rotate_left(5) ^ (t.text.len() as u64) ^ u64::from(t.done);
+            }
+        }
+        h
+    }
+
+    /// Membangunkan notch dari mode Auto-Idle Bloom kembali menjadi kapsul Notch penuh dengan animasi mulus.
+    pub fn wake_from_idle_bloom(&mut self) -> bool {
+        let was_bloom = self.idle_bloom_active || self.idle_bloom_spring.target > 0.5;
+        self.idle_bloom_active = false;
+        self.idle_bloom_spring.set_target(0.0);
+        was_bloom
+    }
+
+    /// Evaluasi 1-detik Auto-Idle Bloom: setelah diam `idle_bloom_delay_secs`, kapsul idle morph menjadi
+    /// garis cahaya bloom hijau; langsung bangun kembali menjadi Notch jika ada lagu baru diputar,
+    /// catatan berubah, pengingat/notif muncul, atau interaksi apa pun.
+    pub fn evaluate_idle_bloom_second(
+        &mut self,
+        user_idle_secs: u32,
+        input_active_this_sec: bool,
+    ) -> bool {
+        let manual_minimal = self.settings.effective_shape() == NotchShape::Minimal;
+        let delay = self.settings.idle_bloom_delay_secs;
+        let has_event_block = input_active_this_sec
+            || self.expanded
+            || !self.drag.can_expand_menu()
+            || self.companion.is_speaking()
+            || self.guard_alert.is_some()
+            || self.caps_lock_hud_ticks > 0
+            || self.wa_incoming_caller.is_some()
+            || self.voice_memo_recording
+            || self.inline_input.is_some();
+
+        if manual_minimal || delay == 0 || has_event_block {
+            return self.wake_from_idle_bloom();
+        }
+
+        let media_key = self.current_bloom_media_key();
+        let notes_sig = self.current_notes_sig();
+
+        if self.idle_bloom_active {
+            // Lagu baru diputar / judul lagu berganti -> langsung bangun jadi Notch!
+            let new_song = self.music_playing && media_key != self.last_bloom_media_key;
+            let notes_changed = notes_sig != self.last_bloom_notes_sig;
+            let notif_arrived = self.unread_notifications > self.last_bloom_unread;
+            if new_song || notes_changed || notif_arrived {
+                self.last_bloom_media_key = media_key;
+                self.last_bloom_notes_sig = notes_sig;
+                self.last_bloom_unread = self.unread_notifications;
+                return self.wake_from_idle_bloom();
+            }
+            if !self.music_playing {
+                self.last_bloom_media_key = media_key;
+            }
+            return false;
+        }
+
+        if user_idle_secs >= delay {
+            self.idle_bloom_active = true;
+            self.idle_bloom_spring.set_target(1.0);
+            self.last_bloom_media_key = media_key;
+            self.last_bloom_notes_sig = notes_sig;
+            self.last_bloom_unread = self.unread_notifications;
+            return true;
+        }
+        false
+    }
+
+    /// Envelope beat adaptif untuk garis cahaya bloom hijau (naik instan saat hentakan, memendek elastis halus).
+    pub fn step_bloom_beat(&mut self, raw_peak: f32, dt_ms: u32) -> bool {
+        let dt_s = (dt_ms as f32 / 1000.0).clamp(0.004, 0.12);
+        let peak = raw_peak.clamp(0.0, 1.0);
+        // Lantai adaptif lambat supaya baik lagu pelan maupun keras tetap menghasilkan gerak memanjang-memendek kontras
+        let floor_rate = if peak < self.bloom_beat_floor {
+            4.5
+        } else {
+            0.55
+        };
+        self.bloom_beat_floor += (peak - self.bloom_beat_floor) * (1.0 - (-dt_s * floor_rate).exp());
+        let dynamic = ((peak - self.bloom_beat_floor * 0.42).max(0.0) * 1.45).clamp(0.0, 1.0);
+        let target = if peak <= 0.006 {
+            0.0
+        } else {
+            (peak * 0.55 + dynamic * 0.65).clamp(0.0, 1.0)
+        };
+        let prev = self.bloom_beat_level;
+        let rate = if target > self.bloom_beat_level {
+            24.0 // Attack sangat responsif pada ketukan drum/bass
+        } else {
+            5.8 // Release elastis mulus saat memendek
+        };
+        self.bloom_beat_level += (target - self.bloom_beat_level) * (1.0 - (-dt_s * rate).exp());
+        if target == 0.0 && self.bloom_beat_level < 0.008 {
+            self.bloom_beat_level = 0.0;
+        }
+        (self.bloom_beat_level - prev).abs() > 0.002
     }
 
     pub fn set_expanded(&mut self, open: bool) {
         if open && !self.drag.can_expand_menu() {
             return;
+        }
+        if open {
+            self.wake_from_idle_bloom();
         }
         self.expanded = open;
         self.expand_spring.set_target(if open { 1.0 } else { 0.0 });
@@ -1046,6 +1197,7 @@ impl ShellState {
     }
 
     pub fn on_idle_pointer_down(&mut self, screen_x: f32, screen_y: f32) {
+        self.wake_from_idle_bloom();
         if !self.expanded {
             self.drag
                 .pointer_down(screen_x, screen_y, self.settings.drag_aside_enabled);
@@ -1084,6 +1236,9 @@ impl ShellState {
 
     /// Menjalankan satu aksi UI; mengembalikan `true` jika `settings.json` perlu disimpan.
     pub fn dispatch(&mut self, action: UiAction) -> bool {
+        if !matches!(action, UiAction::PreviewIdleBloom) {
+            self.wake_from_idle_bloom();
+        }
         match action {
             UiAction::SelectPage(page) => {
                 self.active_page = page;
@@ -1908,6 +2063,39 @@ impl ShellState {
                 self.status_toast = Some("Pratinjau pengingat minum air aktif".to_string());
                 false
             }
+            UiAction::CycleIdleBloomDelay => {
+                self.settings.idle_bloom_delay_secs = match self.settings.idle_bloom_delay_secs {
+                    0 => 60,
+                    1..=90 => 120,
+                    91..=150 => 180,
+                    151..=240 => 300,
+                    _ => 0,
+                };
+                self.status_toast = Some(if self.settings.idle_bloom_delay_secs == 0 {
+                    "Auto-Bloom saat idle dimatikan".to_string()
+                } else {
+                    format!(
+                        "Auto-Bloom aktif setelah {} menit diam",
+                        self.settings.idle_bloom_delay_secs / 60
+                    )
+                });
+                true
+            }
+            UiAction::PreviewIdleBloom => {
+                self.settings.pinned = false;
+                self.expanded = false;
+                self.expand_spring.set_target(0.0);
+                self.companion.dismiss_speech();
+                self.drag.reset_home();
+                self.idle_bloom_active = true;
+                self.idle_bloom_spring.set_target(1.0);
+                self.last_bloom_media_key = self.current_bloom_media_key();
+                self.last_bloom_notes_sig = self.current_notes_sig();
+                self.last_bloom_unread = self.unread_notifications;
+                self.status_toast =
+                    Some("Mode Auto-Bloom aktif — gerakkan mouse/ketik untuk kembali jadi Notch".into());
+                false
+            }
             UiAction::SubmitInlineInput
             | UiAction::DockCloseItem(_)
             | UiAction::DockMinimizeItem(_)
@@ -1985,8 +2173,13 @@ impl ShellState {
         let drag_moving = self.drag.tick(dt_ms, self.settings.reduced_motion);
         let prompter_moving = self.prompter.tick(dt_ms);
         let comp_moving = self.companion.tick_frame(dt_ms, self.settings.reduced_motion);
+        let bloom_moving = self.idle_bloom_spring.step(
+            (dt_ms as f32) / 1000.0,
+            SpringConfig::NORMAL,
+            self.settings.reduced_motion,
+        );
         self.blink_phase = 1.0 - self.companion.blink_openness;
-        exp_moving || drag_moving || prompter_moving || comp_moving
+        exp_moving || drag_moving || prompter_moving || comp_moving || bloom_moving
     }
 
     /// Membangun daftar perintah Command Palette (`Ctrl+K`) tersaring dengan fuzzy match ringan.
@@ -2147,6 +2340,12 @@ impl ShellState {
             title: "Uji Pengingat Waktu Salat (Obrolan & Masjid)".to_string(),
             subtitle: "Pratinjau balon obrolan waktu salat & nada adzan".to_string(),
             action: UiAction::CompanionTestPrayerReminder,
+            shortcut: "",
+        });
+        items.push(PaletteCommand {
+            title: "Uji Transisi Auto-Bloom Idle (Cahaya Hijau)".to_string(),
+            subtitle: "Ubah notch idle jadi cahaya bloom; interaksi apa pun mengembalikannya".to_string(),
+            action: UiAction::PreviewIdleBloom,
             shortcut: "",
         });
 
@@ -2504,5 +2703,106 @@ mod tests {
             .iter()
             .any(|p| p.op == crate::guard::PendingOp::RemoveKeyword
                 && p.value.as_deref() == Some("slot gacor")));
+    }
+
+    #[test]
+    fn idle_notch_morphs_to_bloom_after_idle_delay_and_wakes_on_interaction_new_song_note_or_reminder()
+    {
+        let mut st = ShellState::new(Settings {
+            shape: NotchShape::ThinNotch,
+            ..Settings::default()
+        });
+        assert_eq!(st.settings.idle_bloom_delay_secs, 120);
+        st.music_playing = true;
+        st.music_title = "Lagu Lama".to_string();
+        st.music_artist = "Artis A".to_string();
+
+        // Sebelum 120 detik -> tetap kapsul Notch
+        assert!(!st.evaluate_idle_bloom_second(90, false));
+        assert!(!st.idle_bloom_active);
+
+        // Tepat 120 detik diam -> otomatis berubah menjadi Cahaya Bloom (spring target = 1.0)
+        assert!(st.evaluate_idle_bloom_second(120, false));
+        assert!(st.idle_bloom_active);
+        assert!(st.is_bloom_visual_active());
+        for _ in 0..45 {
+            st.tick(16);
+        }
+        assert!(st.idle_bloom_spring.value > 0.95);
+
+        // 1. Interaksi apa pun (input aktif) -> langsung kembali jadi Notch
+        assert!(st.evaluate_idle_bloom_second(0, true));
+        assert!(!st.idle_bloom_active);
+        assert_eq!(st.idle_bloom_spring.target, 0.0);
+
+        // 2. Masuk bloom lagi -> Lagu BARU diputar -> langsung kembali jadi Notch
+        assert!(st.evaluate_idle_bloom_second(125, false));
+        assert!(st.idle_bloom_active);
+        st.music_title = "Lagu Baru Berbeda".to_string();
+        assert!(st.evaluate_idle_bloom_second(126, false));
+        assert!(!st.idle_bloom_active);
+
+        // 3. Masuk bloom lagi -> Pengingat salat / companion speech muncul -> kembali jadi Notch
+        assert!(st.evaluate_idle_bloom_second(130, false));
+        assert!(st.idle_bloom_active);
+        st.companion.trigger_water_reminder(Language::Id);
+        assert!(st.evaluate_idle_bloom_second(131, false));
+        assert!(!st.idle_bloom_active);
+        st.companion.dismiss_speech();
+        st.companion.speech_spring.snap(0.0);
+
+        // 4. Masuk bloom lagi -> Catatan berubah / bertambah -> kembali jadi Notch
+        assert!(st.evaluate_idle_bloom_second(135, false));
+        assert!(st.idle_bloom_active);
+        st.notes.add_quick_note("Ingat kirim file besok", 99_999);
+        assert!(st.evaluate_idle_bloom_second(136, false));
+        assert!(!st.idle_bloom_active);
+
+        // 5. Cycle pengaturan delay auto-bloom
+        assert!(st.dispatch(UiAction::CycleIdleBloomDelay));
+        assert_eq!(st.settings.idle_bloom_delay_secs, 180);
+        st.dispatch(UiAction::CycleIdleBloomDelay);
+        assert_eq!(st.settings.idle_bloom_delay_secs, 300);
+        st.dispatch(UiAction::CycleIdleBloomDelay);
+        assert_eq!(st.settings.idle_bloom_delay_secs, 0);
+        st.dispatch(UiAction::CycleIdleBloomDelay);
+        assert_eq!(st.settings.idle_bloom_delay_secs, 60);
+        st.dispatch(UiAction::CycleIdleBloomDelay);
+        assert_eq!(st.settings.idle_bloom_delay_secs, 120);
+    }
+
+    #[test]
+    fn bloom_beat_envelope_expands_and_contracts_smoothly_with_audio_peak() {
+        let mut st = ShellState::new(Settings {
+            shape: NotchShape::Minimal,
+            hidden_to_line: true,
+            ..Settings::default()
+        });
+        // Saat hening
+        st.step_bloom_beat(0.0, 33);
+        let quiet_geo = crate::layout::solve_idle_geometry(840.0, &st.settings, false, st.bloom_beat_level);
+
+        // Hentakan bass/beat kuat
+        for _ in 0..5 {
+            st.step_bloom_beat(0.88, 33);
+        }
+        assert!(st.bloom_beat_level > 0.65, "Envelope beat harus naik responsif: {}", st.bloom_beat_level);
+        let loud_geo = crate::layout::solve_idle_geometry(840.0, &st.settings, false, st.bloom_beat_level);
+        assert!(
+            loud_geo.primary.w - quiet_geo.primary.w >= 95.0,
+            "Garis bloom harus memanjang signifikan mengikuti beat (quiet={}, loud={})",
+            quiet_geo.primary.w,
+            loud_geo.primary.w
+        );
+
+        // Lagu jeda -> meluruh memendek halus kembali
+        for _ in 0..35 {
+            st.step_bloom_beat(0.0, 33);
+        }
+        assert!(
+            st.bloom_beat_level < 0.08,
+            "Envelope beat harus memendek halus saat hening: {}",
+            st.bloom_beat_level
+        );
     }
 }

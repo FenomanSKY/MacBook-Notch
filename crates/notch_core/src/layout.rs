@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-08] Solver geometri murni untuk 5 bentuk notch, Nook 5-slot (29 sel), 8 halaman, Settings, & Command Palette
+// [Diubah oleh Gemini - 2026-12-12] Solver geometri murni untuk 5 bentuk notch, garis bloom responsif beat dinamis, Nook 5-slot (29 sel), 8 halaman, Settings, & Command Palette
 
 use crate::settings::{
     HorizontalAnchor, NavBarStyle, NookSlotConfig, NotchPage, NotchShape, Settings, NOOK_MAX_CELLS,
@@ -156,6 +156,18 @@ fn anchor_x(canvas_w: f32, item_w: f32, anchor: HorizontalAnchor, margin: f32) -
     }
 }
 
+/// Geometri garis cahaya bloom hijau murni di tepi atas layar (memanjang-memendek responsif mengikuti beat lagu).
+pub fn solve_bloom_line_rect(canvas_w: f32, settings: &Settings, beat_boost: f32) -> RectF {
+    let scale = f32::from(settings.scale_percent) / 100.0;
+    let boost = beat_boost.clamp(0.0, 1.0);
+    // Hening: ~84 DIP ramping -> hentakan beat puncak: hingga ~256 DIP (memanjang & memendek tegas mengikuti irama)
+    let w = ((84.0 + boost * 172.0) * scale).min((canvas_w - 40.0).max(84.0));
+    let h = 5.0 * scale;
+    let y = 4.5 * scale;
+    let x = anchor_x(canvas_w, w, settings.anchor, 16.0 * scale);
+    RectF::new(x, y, w, h)
+}
+
 /// Menghitung geometri state Idle untuk seluruh 5 bentuk (termasuk `hidden_to_line` -> Garis Bloom).
 pub fn solve_idle_geometry(
     canvas_w: f32,
@@ -182,10 +194,8 @@ pub fn solve_idle_geometry(
             (w, h, 0.0, 14.0 * scale, 10.0 * scale, None)
         }
         NotchShape::Minimal => {
-            // Mode Garis Bloom ala Glass Island (6-8 dip, mengembang halus mengikuti beat)
-            let w = (132.0 + boost * 92.0) * scale;
-            let h = 7.0 * scale;
-            (w, h, 2.0 * scale, h * 0.5, 0.0, None)
+            let r = solve_bloom_line_rect(canvas_w, settings, boost);
+            return build_idle_slots(r, None, r.h * 0.5, 0.0, scale);
         }
         NotchShape::DualNotch => {
             let main_w = 176.0 * scale;

@@ -1,11 +1,11 @@
-// [Diubah oleh Gemini - 2026-12-11] Render 5 bentuk Idle Notch + 5 gaya UI Notif Minimalis + Living Idle (napas rim OLED, eye-tracking kursor, reaksi scroll, wink, sleepy z & bangun kaget)
+// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + garis cahaya bloom hijau murni responsif beat + transisi Auto-Idle Bloom halus + Living Idle Companion
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
 use crate::widgets::draw_equalizer_bars;
 use notch_core::companion::{ActivityContext, CompanionMood, CompanionSpeech, EyeExpression};
 use notch_core::interaction::DragDodgePhase;
-use notch_core::layout::{solve_idle_geometry, IdleGeometry, RectF};
+use notch_core::layout::{solve_bloom_line_rect, solve_idle_geometry, IdleGeometry, RectF};
 use notch_core::navigation::ShellState;
 use notch_core::settings::{
     HorizontalAnchor, IdleSlot, NotchShape, NotifUiStyle, StatusRingSource,
@@ -81,7 +81,18 @@ pub fn render_idle_with_y_offset(
     extra_y: f32,
 ) -> IdleRenderBounds {
     let live_wings = state.music_playing || state.cam_active || state.mic_active;
-    let mut geo = solve_idle_geometry(canvas_w, &state.settings, live_wings, state.beat_level);
+    let shape = state.settings.effective_shape();
+    let bloom_beat = state.bloom_beat_level.clamp(0.0, 1.0);
+    let mut geo = solve_idle_geometry(
+        canvas_w,
+        &state.settings,
+        live_wings,
+        if shape == NotchShape::Minimal {
+            bloom_beat
+        } else {
+            state.beat_level
+        },
+    );
     let is_anchored = state.drag.can_expand_menu();
 
     let (ox, oy) = state.drag.offset_xy();
@@ -89,8 +100,6 @@ pub fn render_idle_with_y_offset(
     if ox.abs() > 0.05 || total_oy.abs() > 0.05 {
         geo = translate_idle(geo, ox, total_oy);
     }
-
-    let shape = state.settings.effective_shape();
 
     // Bila notifikasi Companion aktif & tidak sedang digeser (Drag-Aside):
     // Gaya `SideWing` menjaga kapsul idle utama UTUH 100% lalu memekarkan sayap mini di samping kanan;
@@ -115,15 +124,71 @@ pub fn render_idle_with_y_offset(
         }
     }
 
+    // Mode Auto-Idle Bloom (morph mulus dari kapsul idle -> garis cahaya bloom hijau saat diam beberapa menit)
+    let morph_t = if is_anchored && shape != NotchShape::Minimal {
+        state.idle_bloom_spring.value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if morph_t > 0.015 {
+        let bloom_rect =
+            solve_bloom_line_rect(canvas_w, &state.settings, bloom_beat).translate(ox, total_oy);
+        if morph_t >= 0.97 {
+            c.draw_bloom_line(bloom_rect, bloom_beat, state.companion.breath_phase, 1.0);
+            return IdleRenderBounds {
+                primary: bloom_rect,
+                secondary: None,
+                extra: None,
+                corner_radius: bloom_rect.h * 0.5,
+                concave_ear_radius: 0.0,
+                is_anchored,
+            };
+        }
+        // Transisi morph halus antara kapsul OLED & berkas cahaya bloom hijau
+        let ease = morph_t * morph_t * (3.0 - 2.0 * morph_t);
+        let cur = lerp_rect(geo.primary, bloom_rect, ease);
+        let cur_r = cur.h * 0.5;
+        let shell_alpha = (1.0 - (morph_t / 0.68).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        if shell_alpha > 0.02 {
+            c.fill_rounded_rect(cur, cur_r, p.shell_bg.with_alpha(p.shell_bg.a * shell_alpha));
+            if p.shell_border.a > 0.01 {
+                c.stroke_rounded_rect(
+                    cur,
+                    cur_r,
+                    0.85,
+                    p.shell_border.with_alpha(p.shell_border.a * shell_alpha),
+                );
+            }
+        }
+        let bloom_alpha = ((morph_t - 0.16) / 0.64).clamp(0.0, 1.0);
+        if bloom_alpha > 0.02 {
+            let inset_x = (1.0 - morph_t) * 14.0;
+            let bw = (cur.w - inset_x * 2.0).max(24.0);
+            c.draw_bloom_line(
+                RectF::new(
+                    cur.center_x() - bw * 0.5,
+                    cur.center_y() - bloom_rect.h * 0.5,
+                    bw,
+                    bloom_rect.h,
+                ),
+                bloom_beat,
+                state.companion.breath_phase,
+                bloom_alpha,
+            );
+        }
+        return IdleRenderBounds {
+            primary: cur,
+            secondary: None,
+            extra: None,
+            corner_radius: cur_r,
+            concave_ear_radius: 0.0,
+            is_anchored,
+        };
+    }
+
     match shape {
         NotchShape::Minimal => {
-            c.draw_bloom_line(
-                geo.primary,
-                p.bloom_line,
-                p.accent_green,
-                state.beat_level,
-                state.unread_notifications > 0,
-            );
+            c.draw_bloom_line(geo.primary, bloom_beat, state.companion.breath_phase, 1.0);
             return IdleRenderBounds {
                 primary: geo.primary,
                 secondary: None,
@@ -943,6 +1008,16 @@ fn draw_companion_eyes(
             }
         }
     }
+}
+
+fn lerp_rect(a: RectF, b: RectF, t: f32) -> RectF {
+    let t = t.clamp(0.0, 1.0);
+    RectF::new(
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t,
+        a.w + (b.w - a.w) * t,
+        a.h + (b.h - a.h) * t,
+    )
 }
 
 fn translate_idle(geo: IdleGeometry, dx: f32, dy: f32) -> IdleGeometry {

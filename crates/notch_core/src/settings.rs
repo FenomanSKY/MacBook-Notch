@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-11] Tambah 5 gaya UI Notif Minimalis (NotifUiStyle) & filter granular 5 kategori notifikasi idle
+// [Diubah oleh Gemini - 2026-12-12] Tambah pengaturan Auto-Idle Bloom (`idle_bloom_delay_secs`) + 5 gaya UI Notif Minimalis & 5 filter granular
 
 use crate::dock::{
     DesktopWidgetInstance, DesktopWidgetKind, DisplayProjectionMode, DockMaterial, WallpaperKind,
@@ -464,6 +464,8 @@ pub struct Settings {
     pub nook_wide: bool,
     pub show_idle_blink: bool,
     pub show_startup_greeting: bool,
+    /// Otomatis ubah kapsul idle menjadi garis cahaya bloom hijau setelah diam (detik; `0` = mati, bawaan `120` = 2 menit).
+    pub idle_bloom_delay_secs: u32,
     pub notif_ui_style: NotifUiStyle,
     pub prayer_reminder_enabled: bool,
     pub notif_greeting_enabled: bool,
@@ -534,6 +536,7 @@ impl Default for Settings {
             nook_wide: false,
             show_idle_blink: true,
             show_startup_greeting: true,
+            idle_bloom_delay_secs: 120,
             notif_ui_style: NotifUiStyle::InlineMinimal,
             prayer_reminder_enabled: true,
             notif_greeting_enabled: true,
@@ -642,6 +645,9 @@ impl Settings {
         self.drag_return_delay_ms = self
             .drag_return_delay_ms
             .clamp(DRAG_RETURN_MIN_MS, DRAG_RETURN_MAX_MS);
+        if self.idle_bloom_delay_secs > 0 {
+            self.idle_bloom_delay_secs = self.idle_bloom_delay_secs.clamp(30, 600);
+        }
 
         if self.visible_pages.is_empty() {
             self.visible_pages = vec![NotchPage::Home];

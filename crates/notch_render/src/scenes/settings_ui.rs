@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-11] Jendela Settings native 2-kolom 7-tab (+ kontrol Idle Companion "Hi!" & Pengingat Salat Obrolan + tombol uji langsung)
+// [Diubah oleh Gemini - 2026-12-12] Jendela Settings native 2-kolom 7-tab (+ kontrol jeda Auto-Idle Bloom di tab Umum + 4-tab Focus Guard kata kunci + 5 gaya UI notif)
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -438,15 +438,20 @@ fn render_behavior_settings(
         p,
     );
     y += 34.0;
+    let auto_bloom_badge = if state.settings.idle_bloom_delay_secs == 0 {
+        "Auto Off".to_string()
+    } else {
+        format!("Auto {}m", (state.settings.idle_bloom_delay_secs / 60).max(1))
+    };
     draw_toggle_row(
         c,
         hits,
         RectF::new(inner.x, y, inner.w, 28.0),
-        "Mode Garis Bloom 1-Klik (Ctrl+Shift+H)",
-        if state.settings.hidden_to_line { "Aktif" } else { "Kapsul" },
+        "Garis Cahaya Bloom Hijau (Ctrl+Shift+H · klik badge atur Auto-Idle)",
+        &auto_bloom_badge,
         state.settings.hidden_to_line,
         UiAction::ToggleHideToLine,
-        None,
+        Some(UiAction::CycleIdleBloomDelay),
         p,
     );
     y += 34.0;

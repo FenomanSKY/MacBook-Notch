@@ -1,10 +1,10 @@
-// [Diubah oleh Gemini - 2026-12-08] Ekspor PNG native via WIC (0 crate PNG tambahan) + audit piksel QA otomatis
+// [Diubah oleh Gemini - 2026-12-12] Ekspor PNG native via WIC dengan un-premultiply PBGRA->BGRA yang akurat + audit piksel QA otomatis
 
 use std::fs;
 use std::path::Path;
 use windows::core::{HSTRING, Result};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA,
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
     IWICImagingFactory, WICBitmapEncoderNoCache,
 };
 use windows::Win32::System::Com::{
@@ -73,10 +73,33 @@ pub fn save_bgra_png(path: &Path, width_px: u32, height_px: u32, bgra: &[u8]) ->
         frame.Initialize(props.as_ref())?;
         frame.SetSize(width_px, height_px)?;
 
-        let mut pixel_format = GUID_WICPixelFormat32bppPBGRA;
+        // Format PNG menggunakan straight alpha (32bppBGRA); un-premultiply dari PBGRA Direct2D
+        // agar halo/bloom semi-transparan tampil warna sejati (tidak menggelap di viewer PNG).
+        let mut straight = vec![0u8; bgra.len()];
+        for (src, dst) in bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(straight.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let a = src[3];
+            if a == 0 {
+                dst.copy_from_slice(&[0, 0, 0, 0]);
+            } else if a == 255 {
+                dst.copy_from_slice(src);
+            } else {
+                let af = f32::from(a);
+                dst[0] = ((f32::from(src[0]) * 255.0 / af).round()).clamp(0.0, 255.0) as u8;
+                dst[1] = ((f32::from(src[1]) * 255.0 / af).round()).clamp(0.0, 255.0) as u8;
+                dst[2] = ((f32::from(src[2]) * 255.0 / af).round()).clamp(0.0, 255.0) as u8;
+                dst[3] = a;
+            }
+        }
+
+        let mut pixel_format = GUID_WICPixelFormat32bppBGRA;
         frame.SetPixelFormat(&mut pixel_format)?;
         let stride = width_px * 4;
-        frame.WritePixels(height_px, stride, bgra)?;
+        frame.WritePixels(height_px, stride, &straight)?;
         frame.Commit()?;
         encoder.Commit()?;
     }

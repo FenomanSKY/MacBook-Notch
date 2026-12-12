@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-11] Perbaikan Bug Drag-Aside (hapus TIMER_DROP_WATCH_ID poller VK_LBUTTON -> ganti OLE IDropTarget CF_HDROP sejati) + Idle Companion Interaktif & Pengingat Salat Obrolan
+// [Diubah oleh Gemini - 2026-12-12] Wiring Garis Cahaya Bloom hijau responsif beat 30fps (WASAPI lock-free) + Auto-Idle Bloom morph & wake instan (<33ms) pada interaksi/lagu baru/catatan/pengingat
 
 use crate::hotkeys::{HotkeyGuard, HK_HIDE_TO_LINE, HK_PALETTE, HK_SETTINGS};
 use crate::pro_windows::{register_pro_classes, ProWindows};
@@ -18,7 +18,7 @@ use notch_core::notes::NotesVault;
 use notch_core::prayer::{DEFAULT_LAT_DEG, DEFAULT_LON_DEG};
 use notch_core::prompter::PrompterState;
 use notch_core::qr::encode_qr;
-use notch_core::settings::{NotchPage, NotchShape, Settings, ThemeMode, TonePreset};
+use notch_core::settings::{NotchPage, Settings, ThemeMode, TonePreset};
 use notch_core::theme::ThemePalette;
 use notch_core::wellness::WellnessState;
 use notch_render::canvas::Canvas;
@@ -107,6 +107,7 @@ const TIMER_LIVING_IDLE_ID: usize = 6;
 const HOVER_CLOSE_GRACE_MS: u32 = 260;
 const OUTSIDE_CLICK_POLL_MS: u32 = 120;
 const LIVING_IDLE_TICK_MS: u32 = 55;
+const BLOOM_BEAT_TICK_MS: u32 = 33;
 const CF_HDROP_FORMAT: u16 = 15;
 const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
 const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
@@ -242,7 +243,9 @@ struct AppRuntime {
     hover_close_armed: bool,
     outside_click_armed: bool,
     living_idle_armed: bool,
+    living_timer_ms: u32,
     anim_timer_active: bool,
+    bloom_wake_grace_ticks: u8,
     outside_hover_ticks: u8,
     last_caps_lock: bool,
     last_input_tick_dw: u32,
@@ -616,7 +619,9 @@ pub fn run_app(open_settings_on_start: bool) -> Result<()> {
         hover_close_armed: false,
         outside_click_armed: false,
         living_idle_armed: false,
+        living_timer_ms: 0,
         anim_timer_active: false,
+        bloom_wake_grace_ticks: 0,
         outside_hover_ticks: 0,
         last_caps_lock: initial_caps,
         last_input_tick_dw: query_user_input_idle().1,
@@ -820,31 +825,49 @@ impl AppRuntime {
         }
     }
 
-    /// Mengatur pulse organik super ringan (~18 fps) untuk napas mikro kapsul & eye-tracking mata saat idle.
-    /// Otomatis mati 0% saat panel terbuka, sedang animasi 60fps, reduced_motion, atau fitur companion OFF.
+    /// Mengatur pulse organik ringan saat idle:
+    /// - `33 ms` (~30 fps) ketika Garis Cahaya Bloom aktif (memanjang-memendek mengikuti beat lagu & bangun instan <33 ms saat interaksi).
+    /// - `55 ms` (~18 fps) ketika kapsul idle companion hidup (napas rim OLED & eye-tracking kursor).
+    /// - `0% CPU` saat panel terbuka, animasi 60fps aktif, `reduced_motion`, atau keduanya mati.
     fn sync_living_idle_timer(&mut self) {
-        let need_living = !self.state.expanded
-            && !self.anim_timer_active
-            && self.state.settings.show_idle_blink
-            && !self.state.settings.reduced_motion
+        let bloom_vis = !self.state.expanded
             && self.state.drag.can_expand_menu()
-            && !self.state.music_playing
-            && self.state.settings.effective_shape() != NotchShape::Minimal;
-        if need_living && !self.living_idle_armed {
-            unsafe {
-                let _ = SetTimer(
-                    Some(self.main_hwnd),
-                    TIMER_LIVING_IDLE_ID,
-                    LIVING_IDLE_TICK_MS,
-                    None,
-                );
+            && self.state.is_bloom_visual_active();
+        self.sensors.set_bloom_mode(bloom_vis);
+
+        let desired_ms = if self.state.expanded
+            || self.anim_timer_active
+            || self.state.settings.reduced_motion
+            || !self.state.drag.can_expand_menu()
+        {
+            0
+        } else if bloom_vis {
+            BLOOM_BEAT_TICK_MS
+        } else if self.state.settings.show_idle_blink && !self.state.music_playing {
+            LIVING_IDLE_TICK_MS
+        } else {
+            0
+        };
+
+        if desired_ms > 0 {
+            if !self.living_idle_armed || self.living_timer_ms != desired_ms {
+                unsafe {
+                    let _ = SetTimer(
+                        Some(self.main_hwnd),
+                        TIMER_LIVING_IDLE_ID,
+                        desired_ms,
+                        None,
+                    );
+                }
+                self.living_idle_armed = true;
+                self.living_timer_ms = desired_ms;
             }
-            self.living_idle_armed = true;
-        } else if !need_living && self.living_idle_armed {
+        } else if self.living_idle_armed {
             unsafe {
                 let _ = KillTimer(Some(self.main_hwnd), TIMER_LIVING_IDLE_ID);
             }
             self.living_idle_armed = false;
+            self.living_timer_ms = 0;
         }
     }
 
@@ -1056,6 +1079,10 @@ impl AppRuntime {
         } else {
             0.0
         };
+        let song_started_or_changed = new_playing
+            && (!self.state.music_playing
+                || self.state.music_title != new_title
+                || self.state.music_artist != new_artist);
         if self.state.music_playing != new_playing
             || self.state.music_title != new_title
             || self.state.music_artist != new_artist
@@ -1072,6 +1099,9 @@ impl AppRuntime {
             self.state.music_progress = new_progress;
             self.state.beat_level = snap.beat_level;
             self.state.media_art = snap.media.artwork;
+            if song_started_or_changed && self.state.wake_from_idle_bloom() {
+                self.wake_animation();
+            }
             changed = true;
         }
         if self.state.audio_apps != snap.audio_apps {
@@ -1194,6 +1224,9 @@ impl AppRuntime {
                 self.state.lan_received_count = self.state.lan_received_count.saturating_add(1);
             }
             let _ = self.state.shelf.save_atomic(&self.shelf_path);
+            if self.state.wake_from_idle_bloom() {
+                self.wake_animation();
+            }
             changed = true;
         }
         if self.state.ai_key_configured != snap.ai_key_configured {
@@ -1205,7 +1238,11 @@ impl AppRuntime {
             changed = true;
         }
         if self.state.wa_incoming_caller != snap.wa_caller {
+            let incoming_now = snap.wa_caller.is_some();
             self.state.wa_incoming_caller = snap.wa_caller;
+            if incoming_now && self.state.wake_from_idle_bloom() {
+                self.wake_animation();
+            }
             changed = true;
         }
         if let Some(apps) = snap.launcher_apps {
@@ -1853,6 +1890,10 @@ impl AppRuntime {
         ) {
             self.flush_companion_chime();
         }
+        if matches!(action, UiAction::PreviewIdleBloom) {
+            self.last_input_tick_dw = query_user_input_idle().1;
+            self.bloom_wake_grace_ticks = 22;
+        }
         self.sensors.set_expanded(self.state.expanded);
         self.sync_expanded_watchers();
         self.sync_window_position();
@@ -2379,7 +2420,9 @@ unsafe extern "system" fn main_wnd_proc(
                         .as_ref()
                         .is_some_and(|area| area.contains(lx, ly));
                     if inside {
-                        if app.state.companion.on_hover_peek(app.state.settings.show_idle_blink) {
+                        let woke_bloom = app.state.wake_from_idle_bloom();
+                        let woke_peek = app.state.companion.on_hover_peek(app.state.settings.show_idle_blink);
+                        if woke_bloom || woke_peek {
                             app.wake_animation();
                             app.render_main();
                         }
@@ -2484,14 +2527,15 @@ unsafe extern "system" fn main_wnd_proc(
                 read_raw_mouse_wheel_delta(HRAWINPUT(lparam.0 as *mut core::ffi::c_void))
             {
                 with_app(|app| {
-                    if !app.state.expanded
-                        && app.state.drag.can_expand_menu()
-                        && app
+                    if !app.state.expanded && app.state.drag.can_expand_menu() {
+                        let woke_bloom = app.state.wake_from_idle_bloom();
+                        let woke_comp = app
                             .state
                             .companion
-                            .on_scroll_wheel(wheel_delta, app.state.settings.show_idle_blink)
-                    {
-                        app.wake_animation();
+                            .on_scroll_wheel(wheel_delta, app.state.settings.show_idle_blink);
+                        if woke_bloom || woke_comp {
+                            app.wake_animation();
+                        }
                     }
                 });
             }
@@ -2619,21 +2663,48 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                     TIMER_LIVING_IDLE_ID => {
                         with_app(|app| {
+                            let bloom_vis = !app.state.expanded
+                                && app.state.drag.can_expand_menu()
+                                && app.state.is_bloom_visual_active();
                             if app.state.expanded
                                 || app.anim_timer_active
-                                || !app.state.settings.show_idle_blink
                                 || app.state.settings.reduced_motion
                                 || !app.state.drag.can_expand_menu()
+                                || (!bloom_vis && !app.state.settings.show_idle_blink)
                             {
                                 app.sync_living_idle_timer();
                                 return;
                             }
-                            app.update_companion_cursor_gaze();
-                            app.state.companion.tick_living_ambient(
-                                LIVING_IDLE_TICK_MS,
-                                app.state.settings.reduced_motion,
-                            );
-                            app.render_main();
+                            if bloom_vis {
+                                // Bangun instan (<33ms) jika user berinteraksi (mouse/keyboard/klik) saat Auto-Idle Bloom aktif
+                                if app.state.idle_bloom_active {
+                                    let (_, cur_dw) = query_user_input_idle();
+                                    if app.bloom_wake_grace_ticks > 0 {
+                                        app.bloom_wake_grace_ticks -= 1;
+                                        app.last_input_tick_dw = cur_dw;
+                                    } else if cur_dw != app.last_input_tick_dw {
+                                        app.last_input_tick_dw = cur_dw;
+                                        if app.state.wake_from_idle_bloom() {
+                                            app.wake_animation();
+                                            return;
+                                        }
+                                    }
+                                }
+                                let raw_peak = app.sensors.live_beat_peak();
+                                app.state.step_bloom_beat(raw_peak, BLOOM_BEAT_TICK_MS);
+                                app.state.companion.tick_living_ambient(
+                                    BLOOM_BEAT_TICK_MS,
+                                    app.state.settings.reduced_motion,
+                                );
+                                app.render_main();
+                            } else {
+                                app.update_companion_cursor_gaze();
+                                app.state.companion.tick_living_ambient(
+                                    LIVING_IDLE_TICK_MS,
+                                    app.state.settings.reduced_motion,
+                                );
+                                app.render_main();
+                            }
                         });
                         return LRESULT(0);
                     }
@@ -2728,11 +2799,19 @@ unsafe extern "system" fn main_wnd_proc(
                     .as_millis()
                     .clamp(1, 64) as u32;
                 app.last_tick = now;
-                if !app.state.expanded && app.state.settings.show_idle_blink {
-                    app.update_companion_cursor_gaze();
-                    app.state
-                        .companion
-                        .tick_living_ambient(dt_ms, app.state.settings.reduced_motion);
+                if !app.state.expanded {
+                    if app.state.is_bloom_visual_active() {
+                        let raw_peak = app.sensors.live_beat_peak();
+                        app.state.step_bloom_beat(raw_peak, dt_ms);
+                        app.state
+                            .companion
+                            .tick_living_ambient(dt_ms, app.state.settings.reduced_motion);
+                    } else if app.state.settings.show_idle_blink {
+                        app.update_companion_cursor_gaze();
+                        app.state
+                            .companion
+                            .tick_living_ambient(dt_ms, app.state.settings.reduced_motion);
+                    }
                 }
                 let moving = app.state.tick(dt_ms);
                 app.sync_window_position();
@@ -2951,14 +3030,15 @@ unsafe extern "system" fn settings_wnd_proc(
                 read_raw_mouse_wheel_delta(HRAWINPUT(lparam.0 as *mut core::ffi::c_void))
             {
                 with_app(|app| {
-                    if !app.state.expanded
-                        && app.state.drag.can_expand_menu()
-                        && app
+                    if !app.state.expanded && app.state.drag.can_expand_menu() {
+                        let woke_bloom = app.state.wake_from_idle_bloom();
+                        let woke_comp = app
                             .state
                             .companion
-                            .on_scroll_wheel(wheel_delta, app.state.settings.show_idle_blink)
-                    {
-                        app.wake_animation();
+                            .on_scroll_wheel(wheel_delta, app.state.settings.show_idle_blink);
+                        if woke_bloom || woke_comp {
+                            app.wake_animation();
+                        }
                     }
                 });
             }

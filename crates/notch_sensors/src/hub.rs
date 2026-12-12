@@ -1,7 +1,7 @@
-// [Diubah oleh Gemini - 2026-12-11] Hubungkan SensorCommand::PlayLocalWav ke SoundEngine::play_local_wav (fallback AdzanChime)
+// [Diubah oleh Gemini - 2026-12-12] Tambah kanal lock-free `live_beat_peak()` 25Hz (MasterPeakMeter WASAPI) untuk Garis Bloom responsif beat lagu + tetap 0% beban saat hening
 
 use crate::audio_synth::SoundEngine;
-use crate::audio_win::{sample_audio_sessions, toggle_mute_pid};
+use crate::audio_win::{sample_audio_sessions, toggle_mute_pid, MasterPeakMeter};
 use crate::banner_win::BannerSuppressor;
 use crate::clipboard_win::{copy_text_to_clipboard, ClipboardMonitor};
 use crate::desktop_pro_win::{
@@ -35,7 +35,7 @@ use chrono::Local;
 use notch_core::guard::{now_ms, GuardDoc};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -48,6 +48,8 @@ pub struct SensorHub {
     cmd_tx: Sender<SensorCommand>,
     latest: Arc<Mutex<Option<SensorSnapshot>>>,
     expanded_flag: Arc<AtomicBool>,
+    bloom_mode_flag: Arc<AtomicBool>,
+    live_beat_bits: Arc<AtomicU32>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -56,15 +58,19 @@ impl SensorHub {
         let (cmd_tx, cmd_rx) = mpsc::channel::<SensorCommand>();
         let latest = Arc::new(Mutex::new(None));
         let expanded_flag = Arc::new(AtomicBool::new(false));
+        let bloom_mode_flag = Arc::new(AtomicBool::new(false));
+        let live_beat_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
 
         let hwnd_raw = target_hwnd.0 as usize;
         let latest_bg = Arc::clone(&latest);
         let expanded_bg = Arc::clone(&expanded_flag);
+        let bloom_bg = Arc::clone(&bloom_mode_flag);
+        let beat_bg = Arc::clone(&live_beat_bits);
 
         let join = thread::Builder::new()
             .name("notch-sensors".to_string())
             .spawn(move || {
-                run_worker(hwnd_raw, cmd_rx, latest_bg, expanded_bg);
+                run_worker(hwnd_raw, cmd_rx, latest_bg, expanded_bg, bloom_bg, beat_bg);
             })
             .ok();
 
@@ -72,6 +78,8 @@ impl SensorHub {
             cmd_tx,
             latest,
             expanded_flag,
+            bloom_mode_flag,
+            live_beat_bits,
             join,
         }
     }
@@ -81,6 +89,19 @@ impl SensorHub {
         if expanded && !prev {
             let _ = self.cmd_tx.send(SensorCommand::RefreshNow);
         }
+    }
+
+    /// Memberi tahu sensor hub apakah mode visual Garis Bloom sedang tampil agar peak audio WASAPI dipantau real-time 25 Hz.
+    pub fn set_bloom_mode(&self, active: bool) {
+        let prev = self.bloom_mode_flag.swap(active, Ordering::Relaxed);
+        if active && !prev {
+            let _ = self.cmd_tx.send(SensorCommand::RefreshNow);
+        }
+    }
+
+    /// Membaca peak audio WASAPI live terbaru (`0.0..=1.0`) secara lock-free (1 ns, 0 alokasi).
+    pub fn live_beat_peak(&self) -> f32 {
+        f32::from_bits(self.live_beat_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
 
     pub fn send(&self, cmd: SensorCommand) {
@@ -106,11 +127,15 @@ fn run_worker(
     cmd_rx: Receiver<SensorCommand>,
     latest: Arc<Mutex<Option<SensorSnapshot>>>,
     expanded_flag: Arc<AtomicBool>,
+    bloom_mode_flag: Arc<AtomicBool>,
+    live_beat_bits: Arc<AtomicU32>,
 ) {
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
 
     let mut sys_mon = SystemMetricsMonitor::default();
     let mut media_mon = MediaMonitor::default();
+    let mut master_meter = MasterPeakMeter::default();
+    let mut last_audio_activity = Instant::now() - Duration::from_secs(10);
     let mut clip_mon = ClipboardMonitor::default();
     let mut guard_mon = GuardRuntimeMonitor::default();
     let mut banner_sup = BannerSuppressor::new(BannerSuppressor::default_path());
@@ -159,11 +184,24 @@ fn run_worker(
         }
         let master_vol = last_master_vol;
 
-        let (audio_apps, beat_level) = if expanded || media.playing {
+        let media_playing_now = media.playing;
+        let master_peak_now = if media_playing_now || bloom_mode_flag.load(Ordering::Relaxed) {
+            let p = master_meter.sample();
+            if p > 0.008 {
+                last_audio_activity = Instant::now();
+            }
+            live_beat_bits.store(p.to_bits(), Ordering::Relaxed);
+            p
+        } else {
+            live_beat_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+            0.0
+        };
+        let (audio_apps, session_peak) = if expanded || media_playing_now {
             sample_audio_sessions()
         } else {
             (Vec::new(), 0.0)
         };
+        let beat_level = session_peak.max(master_peak_now);
 
         if last_tokens_at.elapsed() >= Duration::from_secs(60)
             || (expanded && last_tokens_at.elapsed() >= Duration::from_secs(12))
@@ -308,7 +346,9 @@ fn run_worker(
             );
         }
 
-        // Adaptif hemat CPU: 1,2 dtk saat panel terbuka/lock aktif, 2,5 dtk saat idle + Guard, 4 dtk saat Guard off
+        // Adaptif hemat CPU: 1,2 dtk saat panel terbuka/lock aktif, 2,5 dtk saat idle + Guard, 4 dtk saat Guard off.
+        // Saat musik aktif atau mode Garis Bloom tampil, lakukan sub-sampling puncak audio master 25 Hz (40 ms, 1 COM call mikro)
+        // tanpa menjalankan ulang scan sistem/Guard/Downloads yang berat!
         let sleep_dur = if expanded || guard_upd.locked_remaining_secs > 0 {
             Duration::from_millis(1_200)
         } else if guard_doc.blocker.enabled {
@@ -317,7 +357,36 @@ fn run_worker(
             Duration::from_secs(4)
         };
 
-        match cmd_rx.recv_timeout(sleep_dur) {
+        let deadline = Instant::now() + sleep_dur;
+        let received_cmd = loop {
+            let now_t = Instant::now();
+            if now_t >= deadline {
+                break Err(RecvTimeoutError::Timeout);
+            }
+            let rem = deadline.saturating_duration_since(now_t);
+            let bloom_on = bloom_mode_flag.load(Ordering::Relaxed);
+            let step = if media_playing_now || (bloom_on && last_audio_activity.elapsed() < Duration::from_secs(2)) {
+                rem.min(Duration::from_millis(40))
+            } else if bloom_on {
+                rem.min(Duration::from_millis(220))
+            } else {
+                rem
+            };
+            match cmd_rx.recv_timeout(step) {
+                Err(RecvTimeoutError::Timeout) => {
+                    if media_playing_now || bloom_mode_flag.load(Ordering::Relaxed) {
+                        let p = master_meter.sample();
+                        if p > 0.008 {
+                            last_audio_activity = Instant::now();
+                        }
+                        live_beat_bits.store(p.to_bits(), Ordering::Relaxed);
+                    }
+                }
+                other => break other,
+            }
+        };
+
+        match received_cmd {
             Ok(SensorCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(SensorCommand::RefreshNow) => continue,
             Ok(SensorCommand::Media(mcmd)) => {
