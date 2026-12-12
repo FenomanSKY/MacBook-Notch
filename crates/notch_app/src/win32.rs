@@ -2690,8 +2690,8 @@ unsafe extern "system" fn main_wnd_proc(
                                         }
                                     }
                                 }
-                                let raw_peak = app.sensors.live_beat_peak();
-                                app.state.step_bloom_beat(raw_peak, BLOOM_BEAT_TICK_MS);
+                                let beat_sample = app.sensors.take_live_beat();
+                                app.state.step_bloom_pulse(beat_sample, BLOOM_BEAT_TICK_MS);
                                 app.state.companion.tick_living_ambient(
                                     BLOOM_BEAT_TICK_MS,
                                     app.state.settings.reduced_motion,
@@ -2801,8 +2801,8 @@ unsafe extern "system" fn main_wnd_proc(
                 app.last_tick = now;
                 if !app.state.expanded {
                     if app.state.is_bloom_visual_active() {
-                        let raw_peak = app.sensors.live_beat_peak();
-                        app.state.step_bloom_beat(raw_peak, dt_ms);
+                        let beat_sample = app.sensors.take_live_beat();
+                        app.state.step_bloom_pulse(beat_sample, dt_ms);
                         app.state
                             .companion
                             .tick_living_ambient(dt_ms, app.state.settings.reduced_motion);

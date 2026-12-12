@@ -1,8 +1,9 @@
-// [Diubah oleh Gemini - 2026-12-12] Tambah kanal lock-free `live_beat_peak()` 25Hz (MasterPeakMeter WASAPI) untuk Garis Bloom responsif beat lagu + tetap 0% beban saat hening
+// [Diubah oleh Gemini - 2026-12-12] Kanal lock-free BeatLoopback WASAPI 30Hz (bass + onset beat + energi pita lebar identik Glass Island) + fallback MasterPeakMeter, 0% beban saat hening
 
 use crate::audio_synth::SoundEngine;
 use crate::audio_win::{sample_audio_sessions, toggle_mute_pid, MasterPeakMeter};
 use crate::banner_win::BannerSuppressor;
+use crate::beat_win::BeatLoopback;
 use crate::clipboard_win::{copy_text_to_clipboard, ClipboardMonitor};
 use crate::desktop_pro_win::{
     detect_whatsapp_incoming_call, empty_recycle_bin, enumerate_dock_items,
@@ -32,6 +33,7 @@ use crate::tokens_win::scan_ai_tokens_today;
 use crate::voice_memo_win::VoiceMemoRecorder;
 use crate::{SensorCommand, SensorSnapshot, WM_APP_SENSOR_UPDATE};
 use chrono::Local;
+use notch_core::bloom::MediaBeatSample;
 use notch_core::guard::{now_ms, GuardDoc};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -44,12 +46,46 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+struct SharedBeatState {
+    level_bits: AtomicU32,
+    energy_bits: AtomicU32,
+    onset: AtomicBool,
+}
+
+impl SharedBeatState {
+    fn new() -> Self {
+        Self {
+            level_bits: AtomicU32::new(0.0f32.to_bits()),
+            energy_bits: AtomicU32::new(0.0f32.to_bits()),
+            onset: AtomicBool::new(false),
+        }
+    }
+
+    fn store(&self, s: MediaBeatSample) {
+        self.level_bits
+            .store(s.level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.energy_bits
+            .store(s.energy.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        if s.beat {
+            self.onset.store(true, Ordering::Release);
+        }
+    }
+
+    fn take(&self) -> MediaBeatSample {
+        MediaBeatSample {
+            level: f32::from_bits(self.level_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0),
+            energy: f32::from_bits(self.energy_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0),
+            beat: self.onset.swap(false, Ordering::AcqRel),
+        }
+    }
+}
+
 pub struct SensorHub {
     cmd_tx: Sender<SensorCommand>,
     latest: Arc<Mutex<Option<SensorSnapshot>>>,
     expanded_flag: Arc<AtomicBool>,
     bloom_mode_flag: Arc<AtomicBool>,
-    live_beat_bits: Arc<AtomicU32>,
+    live_beat: Arc<SharedBeatState>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -59,13 +95,13 @@ impl SensorHub {
         let latest = Arc::new(Mutex::new(None));
         let expanded_flag = Arc::new(AtomicBool::new(false));
         let bloom_mode_flag = Arc::new(AtomicBool::new(false));
-        let live_beat_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+        let live_beat = Arc::new(SharedBeatState::new());
 
         let hwnd_raw = target_hwnd.0 as usize;
         let latest_bg = Arc::clone(&latest);
         let expanded_bg = Arc::clone(&expanded_flag);
         let bloom_bg = Arc::clone(&bloom_mode_flag);
-        let beat_bg = Arc::clone(&live_beat_bits);
+        let beat_bg = Arc::clone(&live_beat);
 
         let join = thread::Builder::new()
             .name("notch-sensors".to_string())
@@ -79,7 +115,7 @@ impl SensorHub {
             latest,
             expanded_flag,
             bloom_mode_flag,
-            live_beat_bits,
+            live_beat,
             join,
         }
     }
@@ -91,7 +127,7 @@ impl SensorHub {
         }
     }
 
-    /// Memberi tahu sensor hub apakah mode visual Garis Bloom sedang tampil agar peak audio WASAPI dipantau real-time 25 Hz.
+    /// Memberi tahu sensor hub apakah mode visual Garis Bloom sedang tampil agar WASAPI Loopback dipantau real-time 30 Hz.
     pub fn set_bloom_mode(&self, active: bool) {
         let prev = self.bloom_mode_flag.swap(active, Ordering::Relaxed);
         if active && !prev {
@@ -99,9 +135,15 @@ impl SensorHub {
         }
     }
 
-    /// Membaca peak audio WASAPI live terbaru (`0.0..=1.0`) secara lock-free (1 ns, 0 alokasi).
+    /// Mengambil sampel beat WASAPI Loopback terbaru (`level`, `beat`, `energy`) secara lock-free (0 alokasi).
+    pub fn take_live_beat(&self) -> MediaBeatSample {
+        self.live_beat.take()
+    }
+
+    /// Membaca puncak energi audio live (`0.0..=1.0`) secara lock-free.
     pub fn live_beat_peak(&self) -> f32 {
-        f32::from_bits(self.live_beat_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+        let s = self.live_beat.take();
+        s.level.max(s.energy)
     }
 
     pub fn send(&self, cmd: SensorCommand) {
@@ -128,13 +170,16 @@ fn run_worker(
     latest: Arc<Mutex<Option<SensorSnapshot>>>,
     expanded_flag: Arc<AtomicBool>,
     bloom_mode_flag: Arc<AtomicBool>,
-    live_beat_bits: Arc<AtomicU32>,
+    live_beat: Arc<SharedBeatState>,
 ) {
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
 
     let mut sys_mon = SystemMetricsMonitor::default();
     let mut media_mon = MediaMonitor::default();
     let mut master_meter = MasterPeakMeter::default();
+    let mut beat_loopback: Option<BeatLoopback> = None;
+    let mut beat_endpoint_check = Instant::now();
+    let mut beat_retry_after = Instant::now();
     let mut last_audio_activity = Instant::now() - Duration::from_secs(10);
     let mut clip_mon = ClipboardMonitor::default();
     let mut guard_mon = GuardRuntimeMonitor::default();
@@ -186,14 +231,39 @@ fn run_worker(
 
         let media_playing_now = media.playing;
         let master_peak_now = if media_playing_now || bloom_mode_flag.load(Ordering::Relaxed) {
-            let p = master_meter.sample();
-            if p > 0.008 {
-                last_audio_activity = Instant::now();
+            if let Some(lb) = beat_loopback.as_mut() {
+                if let Ok(s) = lb.poll() {
+                    if s.level > 0.008 || s.energy > 0.008 || s.beat {
+                        last_audio_activity = Instant::now();
+                    }
+                    live_beat.store(s);
+                    s.level.max(s.energy)
+                } else {
+                    beat_loopback = None;
+                    beat_retry_after = Instant::now() + Duration::from_secs(2);
+                    let p = master_meter.sample();
+                    live_beat.store(MediaBeatSample {
+                        level: p,
+                        beat: false,
+                        energy: p,
+                    });
+                    p
+                }
+            } else {
+                let p = master_meter.sample();
+                if p > 0.008 {
+                    last_audio_activity = Instant::now();
+                }
+                live_beat.store(MediaBeatSample {
+                    level: p,
+                    beat: false,
+                    energy: p,
+                });
+                p
             }
-            live_beat_bits.store(p.to_bits(), Ordering::Relaxed);
-            p
         } else {
-            live_beat_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+            beat_loopback = None;
+            live_beat.store(MediaBeatSample::default());
             0.0
         };
         let (audio_apps, session_peak) = if expanded || media_playing_now {
@@ -365,21 +435,69 @@ fn run_worker(
             }
             let rem = deadline.saturating_duration_since(now_t);
             let bloom_on = bloom_mode_flag.load(Ordering::Relaxed);
-            let step = if media_playing_now || (bloom_on && last_audio_activity.elapsed() < Duration::from_secs(2)) {
-                rem.min(Duration::from_millis(40))
+            let want_beat = media_playing_now || bloom_on;
+            if !want_beat && beat_loopback.is_some() {
+                beat_loopback = None;
+                live_beat.store(MediaBeatSample::default());
+            }
+            let step = if media_playing_now
+                || (bloom_on && last_audio_activity.elapsed() < Duration::from_secs(2))
+            {
+                rem.min(Duration::from_millis(34))
             } else if bloom_on {
-                rem.min(Duration::from_millis(220))
+                rem.min(Duration::from_millis(180))
             } else {
                 rem
             };
             match cmd_rx.recv_timeout(step) {
                 Err(RecvTimeoutError::Timeout) => {
                     if media_playing_now || bloom_mode_flag.load(Ordering::Relaxed) {
-                        let p = master_meter.sample();
-                        if p > 0.008 {
+                        if beat_endpoint_check.elapsed() >= Duration::from_secs(2) {
+                            beat_endpoint_check = Instant::now();
+                            if beat_loopback
+                                .as_ref()
+                                .is_some_and(|stream| !stream.is_default())
+                            {
+                                beat_loopback = None;
+                            }
+                        }
+                        if beat_loopback.is_none() && Instant::now() >= beat_retry_after {
+                            match BeatLoopback::start() {
+                                Ok(lb) => {
+                                    beat_loopback = Some(lb);
+                                    beat_endpoint_check = Instant::now();
+                                }
+                                Err(_) => {
+                                    beat_retry_after = Instant::now() + Duration::from_secs(2);
+                                }
+                            }
+                        }
+                        let sample = if let Some(lb) = beat_loopback.as_mut() {
+                            match lb.poll() {
+                                Ok(s) => s,
+                                Err(_) => {
+                                    beat_loopback = None;
+                                    beat_retry_after = Instant::now() + Duration::from_secs(2);
+                                    let p = master_meter.sample();
+                                    MediaBeatSample {
+                                        level: p,
+                                        beat: false,
+                                        energy: p,
+                                    }
+                                }
+                            }
+                        } else {
+                            let p = master_meter.sample();
+                            MediaBeatSample {
+                                level: p,
+                                beat: false,
+                                energy: p,
+                            }
+                        };
+                        if sample.level > 0.008 || sample.energy > 0.008 || sample.beat {
                             last_audio_activity = Instant::now();
                         }
-                        live_beat_bits.store(p.to_bits(), Ordering::Relaxed);
+                        live_beat.store(sample);
                     }
                 }
                 other => break other,

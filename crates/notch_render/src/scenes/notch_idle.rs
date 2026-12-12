@@ -1,11 +1,13 @@
-// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + garis cahaya bloom hijau murni responsif beat + transisi Auto-Idle Bloom halus + Living Idle Companion
+// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + Garis Bloom tepi atas identik Glass Island (220..396 DIP @ y=0) + Auto-Idle Bloom morph + Living Idle Companion
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
 use crate::widgets::draw_equalizer_bars;
 use notch_core::companion::{ActivityContext, CompanionMood, CompanionSpeech, EyeExpression};
 use notch_core::interaction::DragDodgePhase;
-use notch_core::layout::{solve_bloom_line_rect, solve_idle_geometry, IdleGeometry, RectF};
+use notch_core::layout::{
+    solve_bloom_base_rect, solve_bloom_line_rect, solve_idle_geometry, IdleGeometry, RectF,
+};
 use notch_core::navigation::ShellState;
 use notch_core::settings::{
     HorizontalAnchor, IdleSlot, NotchShape, NotifUiStyle, StatusRingSource,
@@ -35,7 +37,11 @@ impl IdleRenderBounds {
             let x = (r.x - ear).max(0.0);
             let w = r.w + ear * 2.0;
             let eff_h = if anchored && r.h <= 10.0 && r.y <= 14.0 {
-                (r.bottom().max(14.0) - r.y).max(r.h)
+                if r.y <= 0.5 {
+                    r.h.max(10.0)
+                } else {
+                    (r.bottom().max(14.0) - r.y).max(r.h)
+                }
             } else {
                 r.h
             };
@@ -124,30 +130,32 @@ pub fn render_idle_with_y_offset(
         }
     }
 
-    // Mode Auto-Idle Bloom (morph mulus dari kapsul idle -> garis cahaya bloom hijau saat diam beberapa menit)
+    // Mode Auto-Idle Bloom (morph mulus dari kapsul idle -> Garis Bloom Glass Island di tepi atas y=0)
+    let bloom_alpha_live = state.bloom_beat_alpha.clamp(0.0, 1.0);
+    let bloom_base = solve_bloom_base_rect(canvas_w, &state.settings).translate(ox, total_oy);
+    let bloom_full =
+        solve_bloom_line_rect(canvas_w, &state.settings, bloom_beat).translate(ox, total_oy);
     let morph_t = if is_anchored && shape != NotchShape::Minimal {
         state.idle_bloom_spring.value.clamp(0.0, 1.0)
     } else {
         0.0
     };
     if morph_t > 0.015 {
-        let bloom_rect =
-            solve_bloom_line_rect(canvas_w, &state.settings, bloom_beat).translate(ox, total_oy);
         if morph_t >= 0.97 {
-            c.draw_bloom_line(bloom_rect, bloom_beat, state.companion.breath_phase, 1.0);
+            c.draw_bloom_line(bloom_base, bloom_full, bloom_alpha_live, p.accent_green, 1.0);
             return IdleRenderBounds {
-                primary: bloom_rect,
+                primary: bloom_full,
                 secondary: None,
                 extra: None,
-                corner_radius: bloom_rect.h * 0.5,
+                corner_radius: 0.0,
                 concave_ear_radius: 0.0,
                 is_anchored,
             };
         }
-        // Transisi morph halus antara kapsul OLED & berkas cahaya bloom hijau
+        // Transisi morph halus antara kapsul OLED & Garis Bloom Glass Island tepi atas
         let ease = morph_t * morph_t * (3.0 - 2.0 * morph_t);
-        let cur = lerp_rect(geo.primary, bloom_rect, ease);
-        let cur_r = cur.h * 0.5;
+        let cur = lerp_rect(geo.primary, bloom_full, ease);
+        let cur_r = cur.h * 0.5 * (1.0 - ease);
         let shell_alpha = (1.0 - (morph_t / 0.68).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         if shell_alpha > 0.02 {
             c.fill_rounded_rect(cur, cur_r, p.shell_bg.with_alpha(p.shell_bg.a * shell_alpha));
@@ -160,20 +168,17 @@ pub fn render_idle_with_y_offset(
                 );
             }
         }
-        let bloom_alpha = ((morph_t - 0.16) / 0.64).clamp(0.0, 1.0);
-        if bloom_alpha > 0.02 {
-            let inset_x = (1.0 - morph_t) * 14.0;
-            let bw = (cur.w - inset_x * 2.0).max(24.0);
+        let bloom_fade = ((morph_t - 0.16) / 0.64).clamp(0.0, 1.0);
+        if bloom_fade > 0.02 {
+            let cur_base = lerp_rect(geo.primary, bloom_base, ease);
+            let line_base = RectF::new(cur_base.x, cur_base.y, cur_base.w, bloom_base.h);
+            let line_beat = RectF::new(cur.x, cur.y, cur.w, bloom_full.h);
             c.draw_bloom_line(
-                RectF::new(
-                    cur.center_x() - bw * 0.5,
-                    cur.center_y() - bloom_rect.h * 0.5,
-                    bw,
-                    bloom_rect.h,
-                ),
-                bloom_beat,
-                state.companion.breath_phase,
-                bloom_alpha,
+                line_base,
+                line_beat,
+                bloom_alpha_live,
+                p.accent_green,
+                bloom_fade,
             );
         }
         return IdleRenderBounds {
@@ -188,12 +193,12 @@ pub fn render_idle_with_y_offset(
 
     match shape {
         NotchShape::Minimal => {
-            c.draw_bloom_line(geo.primary, bloom_beat, state.companion.breath_phase, 1.0);
+            c.draw_bloom_line(bloom_base, bloom_full, bloom_alpha_live, p.accent_green, 1.0);
             return IdleRenderBounds {
-                primary: geo.primary,
+                primary: bloom_full,
                 secondary: None,
                 extra: None,
-                corner_radius: geo.corner_radius,
+                corner_radius: 0.0,
                 concave_ear_radius: 0.0,
                 is_anchored,
             };

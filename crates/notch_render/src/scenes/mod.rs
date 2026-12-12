@@ -488,12 +488,14 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     });
     out.push(("03-attached-idle", s3, 440.0, 76.0));
 
-    // 04: Hide Overlay -> Mode Garis Bloom ala Glass Island
-    let s4 = ShellState::new(Settings {
+    // 04: Hide Overlay -> Mode Garis Bloom ala Glass Island (diam tenang 220x8 @ y=0)
+    let mut s4 = ShellState::new(Settings {
         hidden_to_line: true,
         ..Settings::default()
     });
-    out.push(("04-bloom-line-hidden", s4, 380.0, 52.0));
+    s4.bloom_beat_level = 0.0;
+    s4.bloom_beat_alpha = 0.0;
+    out.push(("04-bloom-line-hidden", s4, 440.0, 48.0));
 
     // 05: Dual Notch
     let s5 = ShellState::new(Settings {
@@ -759,17 +761,18 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     s47.companion.breath_phase = 1.5;
     out.push(("47-living-idle-sleepy-z", s47, 360.0, 60.0));
 
-    // 49: Garis Cahaya Bloom Hijau Murni saat Beat Lagu Tinggi (memanjang penuh)
+    // 49: Garis Cahaya Bloom Hijau ala Glass Island saat Beat Lagu Tinggi (memanjang equalizer ~382x8 @ y=0)
     let mut s49 = ShellState::new(Settings {
         shape: NotchShape::Minimal,
         hidden_to_line: true,
         ..Settings::default()
     });
     s49.bloom_beat_level = 0.92;
+    s49.bloom_beat_alpha = 0.94;
     s49.companion.breath_phase = 1.5;
-    out.push(("49-bloom-green-beat-high", s49, 380.0, 52.0));
+    out.push(("49-bloom-green-beat-high", s49, 460.0, 48.0));
 
-    // 50: Transisi Auto-Idle Bloom (morph pertengahan kapsul OLED -> cahaya bloom hijau)
+    // 50: Transisi Auto-Idle Bloom (morph pertengahan kapsul OLED -> Garis Bloom Glass Island)
     let mut s50 = ShellState::new(Settings {
         shape: NotchShape::ThinNotch,
         ..Settings::default()
@@ -778,8 +781,9 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     s50.idle_bloom_active = true;
     s50.idle_bloom_spring.snap(0.52);
     s50.bloom_beat_level = 0.40;
+    s50.bloom_beat_alpha = 0.65;
     s50.companion.breath_phase = 1.2;
-    out.push(("50-auto-bloom-morph-mid", s50, 380.0, 60.0));
+    out.push(("50-auto-bloom-morph-mid", s50, 440.0, 60.0));
 
     out
 }

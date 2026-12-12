@@ -1,8 +1,9 @@
-// [Diubah oleh Gemini - 2026-12-11] Tambah SensorCommand::PlayLocalWav untuk pemutar adzan lokal saat pengingat salat obrolan
+// [Diubah oleh Gemini - 2026-12-12] Tambah modul beat_win (WASAPI Loopback bass + wide-band detector identik Glass Island)
 
 pub mod audio_synth;
 pub mod audio_win;
 pub mod banner_win;
+pub mod beat_win;
 pub mod clipboard_win;
 pub mod desktop_pro_win;
 pub mod downloads_win;

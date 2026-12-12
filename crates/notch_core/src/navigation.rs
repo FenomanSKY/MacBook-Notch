@@ -1,5 +1,6 @@
-// [Diubah oleh Gemini - 2026-12-12] Auto-Idle Bloom morph (kapsul -> cahaya bloom hijau saat diam & bangun pada lagu baru/catatan/pengingat/interaksi) + envelope beat bloom dinamis
+// [Diubah oleh Gemini - 2026-12-12] Auto-Idle Bloom morph + BloomPulse identik Glass Island (bass 20-150Hz + onset flash + wide-band energy adaptive floor)
 
+use crate::bloom::{BloomPulse, MediaBeatSample};
 use crate::calendar_id::{
     default_ics_path, format_next_holiday, load_local_ics, CalendarEvent, ClipboardVault, FileShelf,
 };
@@ -522,11 +523,12 @@ pub struct ShellState {
     pub caps_lock_hud_ticks: u8,
     pub drop_tray_armed: bool,
     pub companion: CompanionState,
-    // --- Auto-Idle Bloom Morph & Envelope Beat Dinamis ---
+    // --- Auto-Idle Bloom Morph & Envelope Beat Equalizer Glass Island ---
     pub idle_bloom_active: bool,
     pub idle_bloom_spring: Spring1D,
     pub bloom_beat_level: f32,
-    bloom_beat_floor: f32,
+    pub bloom_beat_alpha: f32,
+    bloom_pulse: BloomPulse,
     last_bloom_media_key: String,
     last_bloom_notes_sig: u64,
     last_bloom_unread: u32,
@@ -733,7 +735,8 @@ impl ShellState {
             idle_bloom_active: false,
             idle_bloom_spring: Spring1D::new(0.0),
             bloom_beat_level: 0.35,
-            bloom_beat_floor: 0.08,
+            bloom_beat_alpha: 0.55,
+            bloom_pulse: BloomPulse::default(),
             last_bloom_media_key: String::new(),
             last_bloom_notes_sig: 0,
             last_bloom_unread: 2,
@@ -892,7 +895,8 @@ impl ShellState {
             idle_bloom_active: false,
             idle_bloom_spring: Spring1D::new(0.0),
             bloom_beat_level: 0.0,
-            bloom_beat_floor: 0.05,
+            bloom_beat_alpha: 0.0,
+            bloom_pulse: BloomPulse::default(),
             last_bloom_media_key: String::new(),
             last_bloom_notes_sig: 0,
             last_bloom_unread: 0,
@@ -1057,34 +1061,30 @@ impl ShellState {
         false
     }
 
-    /// Envelope beat adaptif untuk garis cahaya bloom hijau (naik instan saat hentakan, memendek elastis halus).
-    pub fn step_bloom_beat(&mut self, raw_peak: f32, dt_ms: u32) -> bool {
+    /// Memajukan envelope Garis Bloom memakai `BloomPulse` identik Glass Island (bass + onset beat flash + energi pita lebar).
+    pub fn step_bloom_pulse(&mut self, sample: MediaBeatSample, dt_ms: u32) -> bool {
         let dt_s = (dt_ms as f32 / 1000.0).clamp(0.004, 0.12);
-        let peak = raw_peak.clamp(0.0, 1.0);
-        // Lantai adaptif lambat supaya baik lagu pelan maupun keras tetap menghasilkan gerak memanjang-memendek kontras
-        let floor_rate = if peak < self.bloom_beat_floor {
-            4.5
-        } else {
-            0.55
-        };
-        self.bloom_beat_floor += (peak - self.bloom_beat_floor) * (1.0 - (-dt_s * floor_rate).exp());
-        let dynamic = ((peak - self.bloom_beat_floor * 0.42).max(0.0) * 1.45).clamp(0.0, 1.0);
-        let target = if peak <= 0.006 {
-            0.0
-        } else {
-            (peak * 0.55 + dynamic * 0.65).clamp(0.0, 1.0)
-        };
-        let prev = self.bloom_beat_level;
-        let rate = if target > self.bloom_beat_level {
-            24.0 // Attack sangat responsif pada ketukan drum/bass
-        } else {
-            5.8 // Release elastis mulus saat memendek
-        };
-        self.bloom_beat_level += (target - self.bloom_beat_level) * (1.0 - (-dt_s * rate).exp());
-        if target == 0.0 && self.bloom_beat_level < 0.008 {
-            self.bloom_beat_level = 0.0;
-        }
-        (self.bloom_beat_level - prev).abs() > 0.002
+        let prev_reach = self.bloom_beat_level;
+        let prev_alpha = self.bloom_beat_alpha;
+        let metrics = self.bloom_pulse.step(sample, dt_s);
+        self.bloom_beat_level = metrics.reach;
+        self.bloom_beat_alpha = metrics.alpha;
+        (self.bloom_beat_level - prev_reach).abs() > 0.002
+            || (self.bloom_beat_alpha - prev_alpha).abs() > 0.002
+    }
+
+    /// Adapter fallback saat hanya tersedia satu sinyal peak mentah (`0.0..=1.0`).
+    pub fn step_bloom_beat(&mut self, raw_peak: f32, dt_ms: u32) -> bool {
+        let p = raw_peak.clamp(0.0, 1.0);
+        let beat = p > 0.72 && p - self.bloom_beat_alpha > 0.18;
+        self.step_bloom_pulse(
+            MediaBeatSample {
+                level: p,
+                beat,
+                energy: p,
+            },
+            dt_ms,
+        )
     }
 
     pub fn set_expanded(&mut self, open: bool) {

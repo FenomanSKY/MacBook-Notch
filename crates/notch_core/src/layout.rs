@@ -1,5 +1,6 @@
-// [Diubah oleh Gemini - 2026-12-12] Solver geometri murni untuk 5 bentuk notch, garis bloom responsif beat dinamis, Nook 5-slot (29 sel), 8 halaman, Settings, & Command Palette
+// [Diubah oleh Gemini - 2026-12-12] Solver geometri murni (+ Garis Bloom tepi atas identik Glass Island: 220x8 DIP @ y=0, memanjang simetris 220..396 DIP mengikuti beat)
 
+use crate::bloom::{BLOOM_BASE_WIDTH_DIP, BLOOM_EXTEND_RATIO, BLOOM_HEIGHT_DIP};
 use crate::settings::{
     HorizontalAnchor, NavBarStyle, NookSlotConfig, NotchPage, NotchShape, Settings, NOOK_MAX_CELLS,
     NOOK_MAX_SLOTS,
@@ -156,16 +157,29 @@ fn anchor_x(canvas_w: f32, item_w: f32, anchor: HorizontalAnchor, margin: f32) -
     }
 }
 
-/// Geometri garis cahaya bloom hijau murni di tepi atas layar (memanjang-memendek responsif mengikuti beat lagu).
-pub fn solve_bloom_line_rect(canvas_w: f32, settings: &Settings, beat_boost: f32) -> RectF {
+/// Geometri dasar Garis Bloom tepi atas saat diam (identik Glass Island `IdleStyle::Glowline`: `220x8 DIP` menempel di `y = 0`).
+pub fn solve_bloom_base_rect(canvas_w: f32, settings: &Settings) -> RectF {
     let scale = f32::from(settings.scale_percent) / 100.0;
-    let boost = beat_boost.clamp(0.0, 1.0);
-    // Hening: ~84 DIP ramping -> hentakan beat puncak: hingga ~256 DIP (memanjang & memendek tegas mengikuti irama)
-    let w = ((84.0 + boost * 172.0) * scale).min((canvas_w - 40.0).max(84.0));
-    let h = 5.0 * scale;
-    let y = 4.5 * scale;
-    let x = anchor_x(canvas_w, w, settings.anchor, 16.0 * scale);
-    RectF::new(x, y, w, h)
+    let w = (BLOOM_BASE_WIDTH_DIP * scale).min((canvas_w - 24.0).max(120.0));
+    let h = BLOOM_HEIGHT_DIP * scale;
+    let x = anchor_x(canvas_w, w, settings.anchor, 12.0 * scale);
+    RectF::new(x, 0.0, w, h)
+}
+
+/// Geometri Garis Bloom aktif mengikuti beat (identik Glass Island `beat_visual.rs`: `220 DIP` memanjang simetris hingga `396 DIP` pada `reach = 1.0`, tinggi `8 DIP`, menempel di `y = 0`).
+pub fn solve_bloom_line_rect(canvas_w: f32, settings: &Settings, beat_reach: f32) -> RectF {
+    let base = solve_bloom_base_rect(canvas_w, settings);
+    let reach = beat_reach.clamp(0.0, 1.0);
+    let max_w = (canvas_w - 16.0).max(base.w);
+    let w = (base.w * (1.0 + BLOOM_EXTEND_RATIO * reach)).min(max_w);
+    let x = match settings.anchor {
+        HorizontalAnchor::Center => {
+            (base.center_x() - w * 0.5).clamp(8.0, (canvas_w - w - 8.0).max(8.0))
+        }
+        HorizontalAnchor::Left => base.x,
+        HorizontalAnchor::Right => (base.right() - w).max(8.0),
+    };
+    RectF::new(x, 0.0, w, base.h)
 }
 
 /// Menghitung geometri state Idle untuk seluruh 5 bentuk (termasuk `hidden_to_line` -> Garis Bloom).
@@ -195,7 +209,7 @@ pub fn solve_idle_geometry(
         }
         NotchShape::Minimal => {
             let r = solve_bloom_line_rect(canvas_w, settings, boost);
-            return build_idle_slots(r, None, r.h * 0.5, 0.0, scale);
+            return build_idle_slots(r, None, 0.0, 0.0, scale);
         }
         NotchShape::DualNotch => {
             let main_w = 176.0 * scale;
@@ -516,5 +530,29 @@ mod tests {
         let mut all = vec![p.search_bar];
         all.extend_from_slice(&p.results);
         assert!(!has_any_overlap(&all));
+    }
+
+    #[test]
+    fn bloom_line_matches_glass_island_top_edge_and_equalizer_extension() {
+        let cfg = Settings {
+            shape: NotchShape::Minimal,
+            scale_percent: 100,
+            ..Settings::default()
+        };
+        let idle = solve_bloom_line_rect(840.0, &cfg, 0.0);
+        let full = solve_bloom_line_rect(840.0, &cfg, 1.0);
+        assert_eq!(idle.y, 0.0, "Garis bloom harus menempel rapat di tepi atas y=0");
+        assert!((idle.w - 220.0).abs() < 0.01);
+        assert!((idle.h - 8.0).abs() < 0.01);
+        assert_eq!(full.y, 0.0);
+        assert!(
+            (full.w - 396.0).abs() < 0.01,
+            "Reach penuh 1.8x = 396 DIP, got {}",
+            full.w
+        );
+        assert!(
+            (idle.center_x() - full.center_x()).abs() < 0.01,
+            "Peregangan equalizer harus simetris dari titik tengah"
+        );
     }
 }

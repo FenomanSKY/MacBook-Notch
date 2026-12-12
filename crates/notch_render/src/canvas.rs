@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-12] Fasade gambar Direct2D 1 + DirectWrite (+ desain ulang garis cahaya bloom hijau murni berlapis optik responsif beat)
+// [Diubah oleh Gemini - 2026-12-12] Fasade gambar Direct2D 1 + DirectWrite (+ Garis Bloom GPU identik Glass Island: radial halo + 7-stop filament + equalizer beat bar)
 
 use crate::device::GraphicsDevice;
 use notch_core::dock::BgraBitmap;
@@ -8,14 +8,16 @@ use std::f32::consts::PI;
 use windows::core::{HSTRING, Result};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
-    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
-    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
+    D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Factory, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
-    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
-    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    ID2D1Brush, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
@@ -422,68 +424,225 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Menggambar garis cahaya bloom hijau murni berlapis falloff Gaussian optik (0 cangkang hitam, 0 tepi keras, 0 titik bawah)
-    /// yang memanjang & memendek elastis mengikuti beat lagu dan bernapas halus saat hening.
+    /// Menggambar Garis Cahaya Bloom tepi atas identik Glass Island (`styles.css` + `v18.css` + `beat_visual.rs`):
+    /// 1) `.idle-glow`: halo elips radial jatuh ke bawah dari tepi atas `y = base_rect.y` (`220x8 DIP`),
+    /// 2) `.idle-glow::after`: filamen inti 7-stop tipis `2.35 DIP` meruncing di kedua ujung (`y + 0.325`),
+    /// 3) `beat_visual`: batang datar ala equalizer `220..396 x 6 DIP` (`((0.9 - |along|)/0.4) * (1 - depth)`) warna hangat beat (`82% glow + 18% #FFD4BA`).
     pub fn draw_bloom_line(
         &self,
-        rect: RectF,
-        beat_level: f32,
-        breath_phase: f32,
+        base_rect: RectF,
+        beat_rect: RectF,
+        beat_alpha: f32,
+        color: Rgba,
         opacity: f32,
     ) {
         let op = opacity.clamp(0.0, 1.0);
-        if op <= 0.01 || rect.w <= 4.0 {
+        if op <= 0.01 || base_rect.w <= 4.0 || base_rect.h <= 1.0 {
             return;
         }
-        let boost = beat_level.clamp(0.0, 1.0);
-        let breath = 0.5 + 0.5 * breath_phase.sin();
-        let pulse = (0.82 + 0.18 * breath).max(0.86 + 0.14 * boost);
-        let breath_w = if boost < 0.05 { (breath - 0.5) * 10.0 } else { 0.0 };
+        let scale = (base_rect.h / 8.0).clamp(0.5, 3.0);
+        let beat_a = beat_alpha.clamp(0.0, 1.0);
+        let active_mix = (beat_a * 1.4).clamp(0.0, 1.0);
+        let cx = base_rect.center_x();
 
-        let bw = (rect.w + breath_w).max(24.0);
-        let cx = rect.center_x();
-        let cy = rect.center_y();
-        let max_half_y = (cy - 0.5).max(3.0);
-
-        // 9 lapisan falloff eksponensial hijau neon murni -> menciptakan cahaya bloom optik lembut tanpa tepi kapsul kaku
-        const STEPS: usize = 9;
-        let max_spread_x = 8.0 + 13.0 * boost;
-        let max_spread_y = (3.6 + 2.4 * boost).min((max_half_y - 1.4).max(1.8));
-        for i in 0..STEPS {
-            let u = (i as f32) / ((STEPS - 1) as f32); // 0.0 = halo terluar, 1.0 = tepat mengelilingi sinar inti
-            let inv = 1.0 - u;
-            let sx = inv.powf(1.35) * max_spread_x;
-            let sy = inv.powf(1.45) * max_spread_y;
-            let lw = bw + sx * 2.0;
-            let lh = (2.6 + 0.9 * boost + sy * 2.0).min(max_half_y * 2.0);
-            let lr = RectF::new(cx - lw * 0.5, cy - lh * 0.5, lw, lh);
-            let layer_a = (0.018 + 0.072 * u.powf(2.2)) * (0.72 + 0.42 * boost) * pulse * op;
-            let color = if u < 0.55 {
-                Rgba::from_hex(0x00FF6A, layer_a)
-            } else {
-                Rgba::from_hex(0x2EFF88, layer_a)
+        // --- Lapis 1: `.idle-glow` (radial-gradient ellipse 48%..52% x 6..7 DIP di center 50% 1.5 DIP) ---
+        let halo_a0 = (0.23 + 0.11 * active_mix) * op;
+        let halo_a1 = (0.07 + 0.04 * active_mix) * op;
+        let halo_mid = 0.48 + 0.04 * active_mix;
+        let halo_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: to_d2d_color(color.with_alpha(halo_a0)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: halo_mid,
+                color: to_d2d_color(color.with_alpha(halo_a1)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: to_d2d_color(color.with_alpha(0.0)),
+            },
+        ];
+        if let Ok(stop_col) = unsafe {
+            ID2D1RenderTarget::CreateGradientStopCollection(
+                &self.dev.d2d_context,
+                &halo_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )
+        } {
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: pt(cx, base_rect.y + 1.5 * scale),
+                gradientOriginOffset: pt(0.0, 0.0),
+                radiusX: base_rect.w * (0.48 + 0.04 * active_mix),
+                radiusY: (6.0 + 1.0 * active_mix) * scale,
             };
-            self.fill_rounded_rect(lr, lh * 0.5, color);
+            if let Ok(radial) = unsafe {
+                self.dev
+                    .d2d_context
+                    .CreateRadialGradientBrush(&props, None, &stop_col)
+            } {
+                let r = to_d2d_rect(base_rect);
+                unsafe {
+                    self.dev.d2d_context.FillRectangle(&r, &radial);
+                }
+            }
         }
 
-        // Berkas sinar hijau neon utama
-        let beam_h = (2.6 + 1.05 * boost).min(rect.h.max(3.2));
-        let beam_r = RectF::new(cx - bw * 0.5, cy - beam_h * 0.5, bw, beam_h);
-        self.fill_rounded_rect(
-            beam_r,
-            beam_h * 0.5,
-            Rgba::from_hex(0x28FF7E, (0.94 + 0.06 * boost) * op),
-        );
+        // --- Lapis 2: `.idle-glow::after` (filamen inti 2.35 DIP @ y+0.325, linear-gradient 7-stop) ---
+        let fil_y = base_rect.y + 0.325 * scale;
+        let fil_h = (2.35 * scale).min(base_rect.h);
+        let fil_rect = RectF::new(base_rect.x, fil_y, base_rect.w, fil_h);
+        let fil_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: to_d2d_color(color.with_alpha(0.0)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.085,
+                color: to_d2d_color(color.with_alpha(0.05 * op)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.24,
+                color: to_d2d_color(color.with_alpha(0.53 * op)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.50,
+                color: to_d2d_color(color.with_alpha(0.88 * op)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.76,
+                color: to_d2d_color(color.with_alpha(0.53 * op)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.915,
+                color: to_d2d_color(color.with_alpha(0.05 * op)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: to_d2d_color(color.with_alpha(0.0)),
+            },
+        ];
+        if let Ok(stop_col) = unsafe {
+            ID2D1RenderTarget::CreateGradientStopCollection(
+                &self.dev.d2d_context,
+                &fil_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )
+        } {
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: pt(fil_rect.x, fil_rect.center_y()),
+                endPoint: pt(fil_rect.right(), fil_rect.center_y()),
+            };
+            if let Ok(linear) = unsafe {
+                self.dev
+                    .d2d_context
+                    .CreateLinearGradientBrush(&props, None, &stop_col)
+            } {
+                let r = to_d2d_rect(fil_rect);
+                unsafe {
+                    self.dev.d2d_context.FillRectangle(&r, &linear);
+                }
+            }
+        }
 
-        // Inti kilau hijau-mint pusat (efek cahaya laser/OLED murni)
-        let core_w = (bw * (0.56 + 0.24 * boost)).max(14.0).min(bw);
-        let core_h = (1.15 + 0.45 * boost).min(beam_h * 0.55);
-        let core_r = RectF::new(cx - core_w * 0.5, cy - core_h * 0.5, core_w, core_h);
-        self.fill_rounded_rect(
-            core_r,
-            core_h * 0.5,
-            Rgba::from_hex(0xD8FFEA, (0.76 + 0.24 * boost) * op),
-        );
+        // --- Lapis 3: `beat_visual.rs` Equalizer Beat Bar (220..396 x 6 DIP @ y = base_rect.y) ---
+        if beat_a > 0.004 && beat_rect.w > 4.0 {
+            let beat_h = (6.0 * scale).min(beat_rect.h.max(2.0));
+            let b_rect = RectF::new(beat_rect.x, beat_rect.y, beat_rect.w, beat_h);
+            // Pencampuran warna hangat identik Glass Island: 82% edge-glow + 18% #FFD4BA ([255, 212, 186])
+            let warm = Rgba {
+                r: (color.r * 0.82 + 1.0 * 0.18).clamp(0.0, 1.0),
+                g: (color.g * 0.82 + (212.0 / 255.0) * 0.18).clamp(0.0, 1.0),
+                b: (color.b * 0.82 + (186.0 / 255.0) * 0.18).clamp(0.0, 1.0),
+                a: 1.0,
+            };
+            // Profil horizontal ala equalizer: 100% terang di 50% tengah (0.25..0.75), pudar linear ke 0 di 0.05 & 0.95
+            let h_stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.05,
+                    color: to_d2d_color(warm.with_alpha(0.0)),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.25,
+                    color: to_d2d_color(warm.with_alpha(1.0)),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.75,
+                    color: to_d2d_color(warm.with_alpha(1.0)),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.95,
+                    color: to_d2d_color(warm.with_alpha(0.0)),
+                },
+            ];
+            // Masker vertikal: (1.0 - depth) * beat_alpha * op, jatuh halus dari tepi atas (y=0) ke y=6 DIP
+            let v_stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: to_d2d_color(Rgba::from_hex(0xFFFFFF, beat_a * op)),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: to_d2d_color(Rgba::from_hex(0xFFFFFF, 0.0)),
+                },
+            ];
+            if let (Ok(h_col), Ok(v_col)) = unsafe {
+                (
+                    ID2D1RenderTarget::CreateGradientStopCollection(
+                        &self.dev.d2d_context,
+                        &h_stops,
+                        D2D1_GAMMA_2_2,
+                        D2D1_EXTEND_MODE_CLAMP,
+                    ),
+                    ID2D1RenderTarget::CreateGradientStopCollection(
+                        &self.dev.d2d_context,
+                        &v_stops,
+                        D2D1_GAMMA_2_2,
+                        D2D1_EXTEND_MODE_CLAMP,
+                    ),
+                )
+            } {
+                let h_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: pt(b_rect.x, b_rect.y),
+                    endPoint: pt(b_rect.right(), b_rect.y),
+                };
+                let v_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: pt(b_rect.center_x(), b_rect.y),
+                    endPoint: pt(b_rect.center_x(), b_rect.bottom()),
+                };
+                if let (Ok(h_brush), Ok(v_brush)) = unsafe {
+                    (
+                        self.dev
+                            .d2d_context
+                            .CreateLinearGradientBrush(&h_props, None, &h_col),
+                        self.dev
+                            .d2d_context
+                            .CreateLinearGradientBrush(&v_props, None, &v_col),
+                    )
+                } {
+                    let d2d_r = to_d2d_rect(b_rect);
+                    let opacity_brush: ID2D1Brush = v_brush.into();
+                    let params = D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: d2d_r,
+                        geometricMask: std::mem::ManuallyDrop::new(None),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: windows_numerics::Matrix3x2::identity(),
+                        opacity: 1.0,
+                        opacityBrush: std::mem::ManuallyDrop::new(Some(opacity_brush)),
+                        layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                    };
+                    unsafe {
+                        self.dev.d2d_context.PushLayer(&params, None);
+                        self.dev.d2d_context.FillRectangle(&d2d_r, &h_brush);
+                        self.dev.d2d_context.PopLayer();
+                        let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
+                        let _ = std::mem::ManuallyDrop::into_inner(params.opacityBrush);
+                    }
+                }
+            }
+        }
     }
 
     /// Menggambar teks tajam DirectWrite dengan dukungan ellipsis & center vertikal.
