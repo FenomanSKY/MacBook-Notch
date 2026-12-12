@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-12] Jendela Settings native 2-kolom 7-tab (+ kontrol jeda Auto-Idle Bloom di tab Umum + 4-tab Focus Guard kata kunci + 5 gaya UI notif)
+// [Diubah oleh Gemini - 2026-12-12] Jendela Settings native 2-kolom 7-tab (+ kontrol Bloom Tepi Notif warna aplikasi + efek hover global + 4-tab Focus Guard + 5 gaya UI notif)
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -23,6 +23,7 @@ pub fn render_settings_window(
     p: &ThemePalette,
     hits: &mut HitMap,
 ) {
+    hits.set_hover_state(state.hovered_action, state.hover_anim_t);
     let win_bg = match state.settings.theme {
         ThemeMode::Dark => Rgba::from_hex(0x0B0C10, 1.0),
         ThemeMode::Light => Rgba::from_hex(0xF1F4F8, 1.0),
@@ -89,12 +90,11 @@ pub fn render_settings_window(
     preview_state.drag.reset_home();
     if state.settings_tab == 0 && state.settings_general_subtab == 1 {
         preview_state.music_playing = false;
-        preview_state.companion.trigger_prayer_reminder(
-            notch_core::prayer::PrayerName::Maghrib,
-            17 * 60 + 58,
-            None,
-            state.settings.language,
-            true,
+        preview_state.companion.trigger_windows_notif_with_brand(
+            "WhatsApp",
+            "5319275A.WhatsAppDesktop!App",
+            "Rina",
+            "Desain baru sudah selesai, silakan dicek!",
         );
         preview_state.companion.speech_spring.snap(1.0);
         preview_state.companion.speech_reveal = 1.0;
@@ -114,9 +114,19 @@ pub fn render_settings_window(
     let hint_txt = if let Some(toast) = state.status_toast.as_deref() {
         toast.to_string()
     } else if state.settings_tab == 0 && state.settings_general_subtab == 1 {
+        let bloom_desc = if state.settings.notif_edge_bloom_enabled {
+            format!(
+                "Bloom {} {}%",
+                state.settings.notif_edge_bloom_mode.label_id(),
+                state.settings.notif_edge_bloom_intensity
+            )
+        } else {
+            "Bloom Mati".to_string()
+        };
         format!(
-            "Pratinjau gaya '{}' — {}",
+            "Pratinjau '{}' · {} — {}",
             state.settings.notif_ui_style.label_id(),
+            bloom_desc,
             state.settings.notif_ui_style.desc_id()
         )
     } else {
@@ -492,17 +502,17 @@ fn render_notif_style_settings(
 
     // 1. Pilih 1 dari 5 gaya UI notif minimalis
     c.draw_text_top(
-        "5 Gaya UI Notif Minimalis (menyatu dengan kapsul idle)",
-        RectF::new(area.x, y, area.w, 16.0),
-        11.5,
+        "5 Gaya UI Notif Minimalis (melebar adaptif untuk pesan panjang)",
+        RectF::new(area.x, y, area.w, 15.0),
+        11.2,
         TextWeight::SemiBold,
         TextAlign::Left,
         p.text_secondary,
     );
-    y += 20.0;
+    y += 18.0;
     let bw5 = ((area.w - gap * 4.0) / 5.0).max(52.0);
     for (i, &style) in NotifUiStyle::ALL.iter().enumerate() {
-        let r = RectF::new(area.x + (i as f32) * (bw5 + gap), y, bw5, 26.0);
+        let r = RectF::new(area.x + (i as f32) * (bw5 + gap), y, bw5, 24.0);
         let act = UiAction::SetNotifUiStyle(style);
         draw_option_pill(
             c,
@@ -515,23 +525,97 @@ fn render_notif_style_settings(
             p,
         );
     }
-    y += 34.0;
+    y += 29.0;
+
+    // 1b. Kontrol Bloom Cahaya Tepi Notif (ON/OFF + Mode Warna Otomatis App / Warna Tetap + Intensitas)
+    {
+        let row = RectF::new(area.x, y, area.w, 24.0);
+        let toggle_w = 38.0;
+        let toggle_h = 20.0;
+        let toggle_r = RectF::new(
+            row.right() - toggle_w,
+            row.center_y() - toggle_h * 0.5,
+            toggle_w,
+            toggle_h,
+        );
+        let int_w = 48.0;
+        let int_r = RectF::new(toggle_r.x - 6.0 - int_w, row.center_y() - 11.0, int_w, 22.0);
+        let mode_w = 104.0;
+        let mode_r = RectF::new(int_r.x - 6.0 - mode_w, row.center_y() - 11.0, mode_w, 22.0);
+        let swatch_col = state
+            .settings
+            .notif_edge_bloom_mode
+            .fixed_hex()
+            .map(|h| Rgba::from_hex(h, 1.0))
+            .unwrap_or(p.accent_green);
+        let text_w = (mode_r.x - row.x - 8.0).max(80.0);
+        c.draw_text(
+            "Bloom Tepi Notif (warna sesuai aplikasi + intensitas)",
+            RectF::new(row.x, row.y, text_w, row.h),
+            11.0,
+            TextWeight::SemiBold,
+            TextAlign::Left,
+            p.text_primary,
+        );
+        draw_colored_pill(
+            c,
+            hits,
+            mode_r,
+            state.settings.notif_edge_bloom_mode.label_id(),
+            None,
+            if state.settings.notif_edge_bloom_enabled {
+                swatch_col.with_alpha(0.22)
+            } else {
+                p.card_hover_bg.with_alpha(0.5)
+            },
+            if state.settings.notif_edge_bloom_enabled {
+                swatch_col
+            } else {
+                p.text_muted
+            },
+            UiAction::CycleNotifEdgeBloomMode,
+        );
+        let int_label = format!("{}%", state.settings.notif_edge_bloom_intensity);
+        draw_colored_pill(
+            c,
+            hits,
+            int_r,
+            &int_label,
+            None,
+            p.card_hover_bg,
+            if state.settings.notif_edge_bloom_enabled {
+                p.accent_blue
+            } else {
+                p.text_muted
+            },
+            UiAction::CycleNotifEdgeBloomIntensity,
+        );
+        draw_ios_toggle(
+            c,
+            hits,
+            toggle_r,
+            state.settings.notif_edge_bloom_enabled,
+            UiAction::ToggleNotifEdgeBloom,
+            p,
+        );
+    }
+    y += 29.0;
 
     // 2. Filter granular: atur notif apa saja yang boleh muncul
     c.draw_text_top(
         "Pilih Notif yang Muncul (otomatis sopan saat rapat / mic aktif)",
-        RectF::new(area.x, y, area.w, 16.0),
-        11.5,
+        RectF::new(area.x, y, area.w, 15.0),
+        11.2,
         TextWeight::SemiBold,
         TextAlign::Left,
         p.text_secondary,
     );
-    y += 20.0;
+    y += 18.0;
 
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 23.0),
+        RectF::new(area.x, y, area.w, 22.0),
         "Notifikasi Windows (muncul di Notch meski Banner Win disembunyikan)",
         if state.settings.notif_windows_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_windows_enabled,
@@ -539,11 +623,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 26.0;
+    y += 24.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 23.0),
+        RectF::new(area.x, y, area.w, 22.0),
         "Waktu Salat (10m sebelum & tepat masuk waktu)",
         if state.settings.prayer_reminder_enabled { "Aktif" } else { "Mati" },
         state.settings.prayer_reminder_enabled,
@@ -551,11 +635,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 26.0;
+    y += 24.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 23.0),
+        RectF::new(area.x, y, area.w, 22.0),
         "Sapaan Idle & 'Hi!' (saat laptop diam tidak dipakai)",
         if state.settings.notif_greeting_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_greeting_enabled,
@@ -563,11 +647,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 26.0;
+    y += 24.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 23.0),
+        RectF::new(area.x, y, area.w, 22.0),
         "Fokus Mengetik, Istirahat Mata 20-20-20 & Pomodoro",
         if state.settings.notif_typing_care_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_typing_care_enabled,
@@ -575,11 +659,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 26.0;
+    y += 24.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 23.0),
+        RectF::new(area.x, y, area.w, 22.0),
         "Musik (bisikan judul ringkas & lirik live saat ganti lagu)",
         if state.settings.notif_music_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_music_enabled,
@@ -587,11 +671,11 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 26.0;
+    y += 24.0;
     draw_toggle_row(
         c,
         hits,
-        RectF::new(area.x, y, area.w, 23.0),
+        RectF::new(area.x, y, area.w, 22.0),
         "Minum Air per Jam & Peringatan Baterai Lemah",
         if state.settings.notif_wellness_battery_enabled { "Aktif" } else { "Mati" },
         state.settings.notif_wellness_battery_enabled,
@@ -599,18 +683,18 @@ fn render_notif_style_settings(
         None,
         p,
     );
-    y += 29.0;
+    y += 26.0;
 
     // 3. Baris 6 tombol uji cepat kondisi lapangan + Notifikasi Windows langsung di kapsul atas
     c.draw_text_top(
         "Uji langsung di notch atas:",
-        RectF::new(area.x, y, area.w, 15.0),
+        RectF::new(area.x, y, area.w, 14.0),
         10.5,
         TextWeight::Medium,
         TextAlign::Left,
         p.text_muted,
     );
-    y += 17.0;
+    y += 16.0;
     let bw6 = (area.w - gap * 5.0) / 6.0;
     let tests: [(&str, UiAction); 6] = [
         ("Notif Win", UiAction::CompanionTestWindowsNotif),

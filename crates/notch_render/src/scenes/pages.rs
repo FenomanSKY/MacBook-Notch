@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-12] Cangkang panel terbuka & 8 halaman (+ Pusat Notifikasi Windows nyata ala Aya Pro, Inline 3-Baris Lirik + Idle Lirik, Color Picker Pro Bar, Inline Prompter, & Task Focus Ring)
+// [Diubah oleh Gemini - 2026-12-12] Cangkang panel terbuka (mendukung GPU morph tanpa double-shell) + efek hover interaktif pada chevron, palette, & nav + 8 halaman Pro
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -14,7 +14,7 @@ use notch_core::guard::{now_ms, StrictMode};
 use notch_core::i18n::page_label;
 use notch_core::layout::{solve_expanded_geometry, ExpandedGeometry, RectF};
 use notch_core::navigation::{InlineInputMode, ShellState, UiAction};
-use notch_core::notifications::NotifFilterTab;
+use notch_core::notifications::{app_brand_color_for_context, NotifFilterTab};
 use notch_core::prayer::format_hm;
 use notch_core::screentime::format_duration_short;
 use notch_core::settings::{AmbientSoundKind, NavBarStyle, NotchPage};
@@ -29,17 +29,32 @@ pub fn render_expanded(
     p: &ThemePalette,
     hits: &mut HitMap,
 ) -> ExpandedGeometry {
+    render_expanded_with_shell(c, canvas_w, state, p, hits, true)
+}
+
+/// Sama seperti `render_expanded`, namun opsi `draw_outer_shell = false` dipakai saat GPU Dynamic Island Morph
+/// agar cangkang pulau hanya digambar satu kali oleh orkestrator transisi tanpa double-shell/flicker.
+pub fn render_expanded_with_shell(
+    c: &Canvas<'_>,
+    canvas_w: f32,
+    state: &ShellState,
+    p: &ThemePalette,
+    hits: &mut HitMap,
+    draw_outer_shell: bool,
+) -> ExpandedGeometry {
     let geo = solve_expanded_geometry(canvas_w, &state.settings);
 
-    // Bayangan mikro ketat & cangkang pulau hitam pekat membulat (radius 28 dip ala Aya)
-    c.fill_rounded_rect(
-        RectF::new(geo.shell.x, geo.shell.y + 1.5, geo.shell.w, geo.shell.h + 0.8),
-        geo.corner_radius,
-        Rgba::from_hex(0x000000, 0.22),
-    );
-    c.fill_rounded_rect(geo.shell, geo.corner_radius, p.shell_bg);
-    if p.shell_border.a > 0.01 {
-        c.stroke_rounded_rect(geo.shell, geo.corner_radius, 0.9, p.shell_border);
+    if draw_outer_shell {
+        // Bayangan mikro ketat & cangkang pulau hitam pekat membulat (radius 28 dip ala Aya)
+        c.fill_rounded_rect(
+            RectF::new(geo.shell.x, geo.shell.y + 1.5, geo.shell.w, geo.shell.h + 0.8),
+            geo.corner_radius,
+            Rgba::from_hex(0x000000, 0.22),
+        );
+        c.fill_rounded_rect(geo.shell, geo.corner_radius, p.shell_bg);
+        if p.shell_border.a > 0.01 {
+            c.stroke_rounded_rect(geo.shell, geo.corner_radius, 0.9, p.shell_border);
+        }
     }
 
     // 1. Bar status atas: [Judul halaman] ... [Cincin Baterai + Tanggal + Jam] ... [Garis] [⤢] [⚙] [Badge]
@@ -215,8 +230,30 @@ fn render_top_status_bar(
         p,
     );
 
-    // Lencana kanan-atas berkilau (Ctrl+K Command Palette) bergaya aksen sudut kanan Aya
-    let pal_hov = state.hovered_action == Some(UiAction::OpenPalette);
+    // Lencana kanan-atas berkilau (Ctrl+K Command Palette) bergaya aksen sudut kanan Aya + hover halo
+    let pal_ht = if state.hovered_action == Some(UiAction::OpenPalette) {
+        hits.hover_factor(UiAction::OpenPalette).max(0.85)
+    } else {
+        hits.hover_factor(UiAction::OpenPalette)
+    };
+    let pal_hov = pal_ht > 0.01;
+    let pal_r = if pal_hov {
+        let gr = RectF::new(
+            geo.btn_palette.x - 2.2 * pal_ht,
+            geo.btn_palette.y - 2.2 * pal_ht,
+            geo.btn_palette.w + 4.4 * pal_ht,
+            geo.btn_palette.h + 4.4 * pal_ht,
+        );
+        c.fill_rounded_rect(gr, 8.0, p.accent_blue.with_alpha(0.28 * pal_ht));
+        RectF::new(
+            geo.btn_palette.x - 0.9 * pal_ht,
+            geo.btn_palette.y - 0.9 * pal_ht,
+            geo.btn_palette.w + 1.8 * pal_ht,
+            geo.btn_palette.h + 1.8 * pal_ht,
+        )
+    } else {
+        geo.btn_palette
+    };
     let pal_bg = if state.palette_open || pal_hov {
         p.accent_blue
     } else {
@@ -227,8 +264,11 @@ fn render_top_status_bar(
     } else {
         p.accent_blue
     };
-    c.fill_rounded_rect(geo.btn_palette, 6.0, pal_bg);
-    draw_icon(c, IconKind::Spark, geo.btn_palette.inset(4.0), pal_fg);
+    c.fill_rounded_rect(pal_r, 6.5, pal_bg);
+    if pal_hov {
+        c.stroke_rounded_rect(pal_r, 6.5, 1.0, Rgba::from_hex(0xFFFFFF, 0.45 * pal_ht));
+    }
+    draw_icon(c, IconKind::Spark, pal_r.inset(4.0), pal_fg);
     hits.push(geo.btn_palette, UiAction::OpenPalette);
 }
 
@@ -241,20 +281,47 @@ fn draw_side_chevron(
     action: UiAction,
     p: &ThemePalette,
 ) {
+    let ht = if hovered {
+        hits.hover_factor(action).max(0.85)
+    } else {
+        hits.hover_factor(action)
+    };
+    let is_hov = ht > 0.01;
+    let draw_r = if is_hov {
+        let gr = RectF::new(
+            rect.x - 2.0 * ht,
+            rect.y - 2.0 * ht,
+            rect.w + 4.0 * ht,
+            rect.h + 4.0 * ht,
+        );
+        c.fill_rounded_rect(gr, gr.h * 0.5, Rgba::from_hex(0xFFFFFF, 0.10 * ht));
+        RectF::new(
+            rect.x - 0.9 * ht,
+            rect.y - 0.9 * ht,
+            rect.w + 1.8 * ht,
+            rect.h + 1.8 * ht,
+        )
+    } else {
+        rect
+    };
     c.fill_rounded_rect(
-        rect,
-        rect.h * 0.5,
-        if hovered {
+        draw_r,
+        draw_r.h * 0.5,
+        if is_hov {
             p.card_hover_bg
         } else {
             p.card_bg.with_alpha(0.75)
         },
     );
+    if is_hov {
+        c.fill_rounded_rect(draw_r, draw_r.h * 0.5, Rgba::from_hex(0xFFFFFF, 0.12 * ht));
+        c.stroke_rounded_rect(draw_r, draw_r.h * 0.5, 1.0, Rgba::from_hex(0xFFFFFF, 0.34 * ht));
+    }
     draw_icon(
         c,
         icon,
-        rect.inset(3.5),
-        if hovered { p.text_primary } else { p.text_muted },
+        draw_r.inset(3.5),
+        if is_hov { p.text_primary } else { p.text_muted },
     );
     hits.push(rect, action);
 }
@@ -2485,10 +2552,17 @@ fn render_tools_page(
                 for (i, item) in visible_notifs.iter().take(3).enumerate() {
                     let ry = li.y + 20.0 + (i as f32) * 18.0;
                     let row = RectF::new(li.x, ry, (li.w - 18.0).max(80.0), 16.5);
-                    if item.unread {
-                        c.fill_circle(row.x + 3.5, row.center_y(), 2.8, p.accent_blue);
-                    }
-                    let tx = if item.unread { row.x + 9.0 } else { row.x + 2.0 };
+                    let brand_col = Rgba::from_hex(
+                        app_brand_color_for_context(
+                            &item.app_name,
+                            &item.app_id,
+                            &item.title,
+                            &item.body,
+                        ),
+                        if item.unread { 1.0 } else { 0.42 },
+                    );
+                    c.fill_circle(row.x + 3.5, row.center_y(), if item.unread { 3.0 } else { 2.2 }, brand_col);
+                    let tx = row.x + 9.5;
                     let summary = if item.body.is_empty() {
                         format!("{}: {}", item.app_name, item.title)
                     } else {

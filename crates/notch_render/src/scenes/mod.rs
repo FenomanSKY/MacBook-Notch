@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-11] Orkestrator scene notch + 5 Gaya UI Notif Minimalis & Filter Pengaturan + Headless WARP Visual QA Suite (45 skenario x DPI 100%/150% = 90 PNG)
+// [Diubah oleh Gemini - 2026-12-12] Orkestrator scene notch (GPU Dynamic Island Morph buka/tutup mulus + Hover FX global + Notif Lebar & Bloom Tepi) + Headless WARP Visual QA Suite (59 skenario x DPI 100%/150% = 118 PNG)
 
 pub mod nook_home;
 pub mod notch_idle;
@@ -10,7 +10,7 @@ pub mod settings_ui;
 use crate::canvas::Canvas;
 use crate::device::GraphicsDevice;
 use crate::scenes::notch_idle::{render_idle, IdleRenderBounds};
-use crate::scenes::pages::render_expanded;
+use crate::scenes::pages::{render_expanded, render_expanded_with_shell};
 use crate::scenes::palette_ui::render_palette_window;
 use crate::scenes::pro_surfaces::{
     render_cc_flyout_window, render_color_loupe_overlay, render_desktop_widget_window,
@@ -23,12 +23,14 @@ use crate::surface::OffscreenSurface;
 use crate::widgets::HitMap;
 use notch_core::dock::{DesktopWidgetInstance, DesktopWidgetKind, DockStackKind, WidgetSize};
 use notch_core::interaction::DragDodgePhase;
-use notch_core::layout::RectF;
-use notch_core::navigation::{InlineInputMode, InlineInputState, ShellState};
+use notch_core::layout::{
+    solve_bloom_base_rect, solve_expanded_geometry, solve_idle_geometry, RectF,
+};
+use notch_core::navigation::{InlineInputMode, InlineInputState, ShellState, UiAction};
 use notch_core::settings::{
     NavBarStyle, NotchPage, NotchShape, NotifUiStyle, Settings, SurfaceMaterial, ThemeMode,
 };
-use notch_core::theme::ThemePalette;
+use notch_core::theme::{Rgba, ThemePalette};
 use std::path::Path;
 use windows::core::Result;
 
@@ -43,7 +45,7 @@ impl NotchHitArea {
     /// Daftar persegi panjang + radius sudut (DIP lokal jendela) untuk membentuk `HRGN` Win32 presisi.
     pub fn region_shapes(&self) -> Vec<(RectF, f32)> {
         match self {
-            NotchHitArea::Idle(b) => b.hit_shapes(),
+            NotchHitArea::Idle(b) => b.region_shapes(),
             NotchHitArea::Expanded {
                 shell,
                 corner_radius,
@@ -70,7 +72,7 @@ impl NotchHitArea {
     }
 }
 
-/// Merender frame jendela notch utama (Idle atau Expanded) ke Direct2D context yang aktif.
+/// Merender frame jendela notch utama (Idle, Expanded, atau GPU Dynamic Island Morph tengah transisi) ke Direct2D context yang aktif.
 pub fn render_notch_frame(
     dev: &GraphicsDevice,
     canvas_w_dip: f32,
@@ -78,6 +80,7 @@ pub fn render_notch_frame(
     hits: &mut HitMap,
 ) -> NotchHitArea {
     hits.clear();
+    hits.set_hover_state(state.hovered_action, state.hover_anim_t);
     let palette = ThemePalette::resolve(
         state.settings.material,
         state.settings.theme,
@@ -86,15 +89,125 @@ pub fn render_notch_frame(
     let canvas = Canvas::new(dev, state.settings.language.is_rtl());
     canvas.clear_transparent();
 
-    if state.expanded || state.expand_spring.value > 0.35 {
+    let t = state.expand_spring.value;
+    let settled_idle = !state.expanded && t <= 0.012;
+    let settled_expanded = state.expanded
+        && (t - 1.0).abs() <= 0.008
+        && state.expand_spring.velocity.abs() < 0.025;
+
+    if settled_idle {
+        let bounds = render_idle(&canvas, canvas_w_dip, state, &palette);
+        return NotchHitArea::Idle(bounds);
+    }
+    if settled_expanded {
         let exp = render_expanded(&canvas, canvas_w_dip, state, &palette, hits);
-        NotchHitArea::Expanded {
+        return NotchHitArea::Expanded {
             shell: exp.shell,
             corner_radius: exp.corner_radius,
-        }
+        };
+    }
+
+    // --- Transisi GPU Dynamic Island Morph (Buka & Tutup super halus, 0 snap/teleport) ---
+    let live_wings = state.music_playing || state.cam_active || state.mic_active;
+    let shape = state.settings.effective_shape();
+    let (idle_rect, idle_r) = if shape == NotchShape::Minimal || state.idle_bloom_active {
+        let b = solve_bloom_base_rect(canvas_w_dip, &state.settings);
+        (RectF::new(b.x, b.y, b.w, b.h.max(8.0)), 4.0)
     } else {
-        let bounds = render_idle(&canvas, canvas_w_dip, state, &palette);
-        NotchHitArea::Idle(bounds)
+        let g = solve_idle_geometry(canvas_w_dip, &state.settings, live_wings, state.beat_level);
+        (g.primary, g.corner_radius)
+    };
+    let exp_geo = solve_expanded_geometry(canvas_w_dip, &state.settings);
+
+    let t_shell = t.clamp(0.0, 1.08);
+    let t_clamped = t.clamp(0.0, 1.0);
+    let cur_w = (idle_rect.w + (exp_geo.shell.w - idle_rect.w) * t_shell).max(24.0);
+    let cur_h = (idle_rect.h + (exp_geo.shell.h - idle_rect.h) * t_shell).max(8.0);
+    let cur_cx = idle_rect.center_x() + (exp_geo.shell.center_x() - idle_rect.center_x()) * t_clamped;
+    let cur_y = (idle_rect.y + (exp_geo.shell.y - idle_rect.y) * t_clamped).max(0.0);
+    let cur_shell = RectF::new(cur_cx - cur_w * 0.5, cur_y, cur_w, cur_h);
+    let cur_r = (idle_r + (exp_geo.corner_radius - idle_r) * t_clamped).min(cur_h * 0.5);
+
+    // 1. Satu cangkang pulau OLED yang memekar/menguncup organik + bayangan lembut
+    canvas.fill_rounded_rect(
+        RectF::new(
+            cur_shell.x,
+            cur_shell.y + 1.5,
+            cur_shell.w,
+            cur_shell.h + 0.8,
+        ),
+        cur_r,
+        Rgba::from_hex(0x000000, 0.22 * (0.65 + 0.35 * t_clamped)),
+    );
+    canvas.fill_rounded_rect(cur_shell, cur_r, palette.shell_bg);
+
+    // 2. Konten Idle memudar cepat di awal bukaan (t: 0.0 -> 0.36) di dalam masker cangkang
+    if t_clamped < 0.36 {
+        let idle_alpha = (1.0 - t_clamped / 0.36).clamp(0.0, 1.0);
+        let idle_sx = (cur_w / idle_rect.w.max(24.0)).clamp(0.88, 1.18);
+        let idle_sy = (cur_h / idle_rect.h.max(8.0)).clamp(0.88, 1.15);
+        canvas.with_morph_layer(
+            cur_shell,
+            cur_r,
+            idle_alpha,
+            cur_shell.center_x(),
+            cur_shell.y,
+            idle_sx,
+            idle_sy,
+            || {
+                let _ = render_idle(&canvas, canvas_w_dip, state, &palette);
+            },
+        );
+    }
+
+    // 3. Konten Menu Expanded muncul mulus & ikut memekar proporsional bersama cangkang (tanpa huruf terpotong di tepi!)
+    if t_clamped > 0.22 {
+        let raw_a = ((t_clamped - 0.22) / 0.56).clamp(0.0, 1.0);
+        let content_alpha = raw_a * raw_a * (3.0 - 2.0 * raw_a);
+        let ratio_x = (cur_w / exp_geo.shell.w.max(1.0)).clamp(0.45, 1.05);
+        let ratio_y = (cur_h / exp_geo.shell.h.max(1.0)).clamp(0.32, 1.05);
+        // Gunakan skala seragam mendekati rasio cangkang agar tipografi tidak gepeng sekaligus tetap pas di dalam cangkang
+        let fit_s = ratio_x.min(ratio_y * 1.18).clamp(0.48, 1.04);
+        let sx = (ratio_x * 0.96 + 0.04 * t_shell).clamp(0.50, 1.04);
+        let sy = (fit_s * 0.35 + ratio_y * 0.65).clamp(0.42, 1.04);
+        canvas.with_morph_layer(
+            cur_shell,
+            cur_r,
+            content_alpha,
+            cur_shell.center_x(),
+            cur_shell.y,
+            sx,
+            sy,
+            || {
+                let _ = render_expanded_with_shell(
+                    &canvas,
+                    canvas_w_dip,
+                    state,
+                    &palette,
+                    hits,
+                    false,
+                );
+            },
+        );
+    }
+
+    // 4. Rim cangkang & kilau kaca halus selama morph berjalan
+    if palette.shell_border.a > 0.01 {
+        canvas.stroke_rounded_rect(cur_shell, cur_r, 0.9, palette.shell_border);
+    }
+    let morph_peak = (1.0 - (t_clamped - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+    if morph_peak > 0.05 {
+        canvas.stroke_rounded_rect(
+            cur_shell,
+            cur_r,
+            1.0,
+            Rgba::from_hex(0xFFFFFF, 0.14 * morph_peak),
+        );
+    }
+
+    NotchHitArea::Expanded {
+        shell: cur_shell,
+        corner_radius: cur_r,
     }
 }
 
@@ -872,6 +985,44 @@ fn build_notch_qa_scenarios() -> Vec<(&'static str, ShellState, f32, f32)> {
     s56.record_picked_color("#004FF5");
     out.push(("56-tools-color-pro-bar", s56, 520.0, 232.0));
 
+    // 57: Notif Pesan Panjang Melebar Adaptif + Bloom Tepi Hijau WhatsApp (#25D366)
+    let mut s57 = ShellState::new(Settings {
+        shape: NotchShape::ThinNotch,
+        notif_edge_bloom_enabled: true,
+        notif_edge_bloom_intensity: 85,
+        ..Settings::default()
+    });
+    s57.music_playing = false;
+    s57.companion.trigger_windows_notif_with_brand(
+        "WhatsApp",
+        "5319275A.WhatsAppDesktop!App",
+        "Rina",
+        "Presentasi proyek sudah siap, silakan cek lampiran revisi final!",
+    );
+    s57.companion.speech_spring.snap(1.0);
+    s57.companion.speech_reveal = 1.0;
+    s57.companion.breath_phase = 1.1;
+    out.push(("57-notif-wide-whatsapp-bloom", s57, 620.0, 72.0));
+
+    // 58: Transisi Buka Menu GPU Dynamic Island Morph (pertengahan t=0.48, 0 double-shell)
+    let mut s58 = ShellState::new(Settings::default());
+    s58.set_expanded(true);
+    s58.expand_spring.snap(0.48);
+    s58.expand_spring.velocity = 1.6;
+    out.push(("58-expand-morph-mid-transition", s58, 540.0, 240.0));
+
+    // 59: Efek Hover Interaktif (micro-lift + halo glow + luminous rim) saat kursor menyentuh tombol menu
+    let mut s59 = ShellState::new(Settings {
+        last_page: NotchPage::Tools,
+        ..Settings::default()
+    });
+    s59.set_expanded(true);
+    s59.expand_spring.snap(1.0);
+    s59.tools_filter = 1;
+    s59.hovered_action = Some(UiAction::SelectToolsFilter(0));
+    s59.hover_anim_t = 1.0;
+    out.push(("59-menu-hover-glow-fx", s59, 540.0, 232.0));
+
     out
 }
 
@@ -883,7 +1034,7 @@ mod tests {
     fn headless_warp_renders_all_14_scenarios_with_zero_overlap_and_clean_alpha() {
         let dir = std::env::temp_dir().join("macbook_notch_v2_warp_qa");
         let reports = render_all_qa_snapshots(&dir).expect("WARP QA snapshot suite");
-        assert_eq!(reports.len(), 112, "56 scenarios x 2 DPI (100% & 150%)");
+        assert_eq!(reports.len(), 118, "59 scenarios x 2 DPI (100% & 150%)");
 
         for rep in &reports {
             assert!(

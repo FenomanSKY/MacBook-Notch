@@ -430,6 +430,55 @@ pub fn snap_to_grid_16(v: f32) -> f32 {
     (v / 16.0).round() * 16.0
 }
 
+/// Mode warna efek bloom tepi notch saat notifikasi masuk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotifBloomColorMode {
+    /// Otomatis mengikuti warna khas aplikasi pengirim notif (WhatsApp hijau, Discord ungu, Telegram biru, dll.).
+    #[default]
+    AutoApp,
+    Green,
+    Blue,
+    Purple,
+    Amber,
+    Rose,
+}
+
+impl NotifBloomColorMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::AutoApp => Self::Green,
+            Self::Green => Self::Blue,
+            Self::Blue => Self::Purple,
+            Self::Purple => Self::Amber,
+            Self::Amber => Self::Rose,
+            Self::Rose => Self::AutoApp,
+        }
+    }
+
+    pub fn label_id(self) -> &'static str {
+        match self {
+            Self::AutoApp => "Otomatis App",
+            Self::Green => "Hijau",
+            Self::Blue => "Biru",
+            Self::Purple => "Ungu",
+            Self::Amber => "Amber",
+            Self::Rose => "Merah Muda",
+        }
+    }
+
+    pub fn fixed_hex(self) -> Option<u32> {
+        match self {
+            Self::AutoApp => None,
+            Self::Green => Some(0x30D158),
+            Self::Blue => Some(0x0A84FF),
+            Self::Purple => Some(0xBF5AF2),
+            Self::Amber => Some(0xFF9F0A),
+            Self::Rose => Some(0xFF375F),
+        }
+    }
+}
+
 /// Konfigurasi lengkap aplikasi (disimpan ke `%LOCALAPPDATA%\MacBookNotch\settings.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -473,6 +522,12 @@ pub struct Settings {
     pub notif_music_enabled: bool,
     pub notif_wellness_battery_enabled: bool,
     pub notif_windows_enabled: bool,
+    /// Efek cahaya bloom warna pada tepi notch saat notifikasi muncul.
+    pub notif_edge_bloom_enabled: bool,
+    /// Pilihan warna bloom tepi notif (`AutoApp` mengikuti warna aplikasi pengirim atau warna tetap).
+    pub notif_edge_bloom_mode: NotifBloomColorMode,
+    /// Intensitas pendar bloom tepi notifikasi (`25..=100%`, bawaan `75%`).
+    pub notif_edge_bloom_intensity: u8,
     pub idle_lyrics_enabled: bool,
     pub pinned: bool,
     pub last_page: NotchPage,
@@ -546,6 +601,9 @@ impl Default for Settings {
             notif_music_enabled: true,
             notif_wellness_battery_enabled: true,
             notif_windows_enabled: true,
+            notif_edge_bloom_enabled: true,
+            notif_edge_bloom_mode: NotifBloomColorMode::AutoApp,
+            notif_edge_bloom_intensity: 75,
             idle_lyrics_enabled: true,
             pinned: false,
             last_page: NotchPage::Home,
@@ -652,6 +710,7 @@ impl Settings {
         if self.idle_bloom_delay_secs > 0 {
             self.idle_bloom_delay_secs = self.idle_bloom_delay_secs.clamp(30, 600);
         }
+        self.notif_edge_bloom_intensity = self.notif_edge_bloom_intensity.clamp(25, 100);
 
         if self.visible_pages.is_empty() {
             self.visible_pages = vec![NotchPage::Home];

@@ -382,6 +382,9 @@ pub enum UiAction {
     ToggleNotifMusic,
     ToggleNotifWellnessBattery,
     ToggleNotifWindows,
+    ToggleNotifEdgeBloom,
+    CycleNotifEdgeBloomMode,
+    CycleNotifEdgeBloomIntensity,
     CompanionTestGreeting,
     CompanionTestPrayerReminder,
     CompanionTestTypingCare,
@@ -429,6 +432,9 @@ pub struct ShellState {
     pub palette_query: String,
     pub palette_selected: usize,
     pub hovered_action: Option<UiAction>,
+    /// Progres animasi hover halus (`0.0..=1.0`, ~110 ms) saat kursor menyentuh tombol/menu.
+    pub hover_anim_t: f32,
+    last_hovered_action: Option<UiAction>,
     pub focus_sub_tab: usize,
     pub tools_filter: usize,
     pub music_show_mixer: bool,
@@ -595,6 +601,8 @@ impl ShellState {
             palette_query: String::new(),
             palette_selected: 0,
             hovered_action: None,
+            hover_anim_t: 1.0,
+            last_hovered_action: None,
             focus_sub_tab: 0,
             tools_filter: 0,
             music_show_mixer: false,
@@ -829,6 +837,8 @@ impl ShellState {
             palette_query: String::new(),
             palette_selected: 0,
             hovered_action: None,
+            hover_anim_t: 1.0,
+            last_hovered_action: None,
             focus_sub_tab: 0,
             tools_filter: 0,
             music_show_mixer: false,
@@ -1081,8 +1091,12 @@ impl ShellState {
             }
             if let Some(newest) = newly.last() {
                 if !self.quiet_mode && self.settings.notif_windows_enabled {
-                    self.companion
-                        .trigger_windows_notif(&newest.app_name, &newest.title, &newest.body);
+                    self.companion.trigger_windows_notif_with_brand(
+                        &newest.app_name,
+                        &newest.app_id,
+                        &newest.title,
+                        &newest.body,
+                    );
                 }
             }
             return true;
@@ -2248,6 +2262,22 @@ impl ShellState {
                 self.settings.notif_windows_enabled = !self.settings.notif_windows_enabled;
                 true
             }
+            UiAction::ToggleNotifEdgeBloom => {
+                self.settings.notif_edge_bloom_enabled = !self.settings.notif_edge_bloom_enabled;
+                true
+            }
+            UiAction::CycleNotifEdgeBloomMode => {
+                self.settings.notif_edge_bloom_mode = self.settings.notif_edge_bloom_mode.next();
+                true
+            }
+            UiAction::CycleNotifEdgeBloomIntensity => {
+                self.settings.notif_edge_bloom_intensity = match self.settings.notif_edge_bloom_intensity {
+                    0..=55 => 75,
+                    56..=89 => 100,
+                    _ => 45,
+                };
+                true
+            }
             UiAction::CompanionTestWindowsNotif => {
                 self.settings.pinned = false;
                 self.expanded = false;
@@ -2257,7 +2287,7 @@ impl ShellState {
                     app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
                     app_name: "WhatsApp".into(),
                     title: "Rina".into(),
-                    body: "File desainnya sudah beres ya!".into(),
+                    body: "File desain revisi final sudah beres, yuk dicek dulu sebelum dikirim!".into(),
                     arrival_unix_ms: now_ms(),
                     category: crate::notifications::WindowsNotifCategory::Message,
                     unread: true,
@@ -2432,28 +2462,53 @@ impl ShellState {
 
     /// Maju satu frame animasi; mengembalikan `true` jika perlu frame berikutnya (0% CPU saat `false`).
     pub fn tick(&mut self, dt_ms: u32) -> bool {
-        // Spring asimetris terinspirasi Aya Notch: buka underdamped empuk (stiffness 300, damping 24),
-        // tutup critically damped tegas tanpa pantulan (stiffness 520, damping 46).
-        let cfg = if self.settings.fast_motion {
-            SpringConfig::FAST
-        } else if self.expand_spring.target > self.expand_spring.value {
-            SpringConfig {
-                stiffness: 300.0,
-                damping: 24.5,
+        // Spring buka/tutup asimetris halus ala Dynamic Island / Aya Notch:
+        // Buka: underdamped lembut sehingga morph Dynamic Island melebar terlihat jelas & elegan;
+        // Tutup: critically damped halus (0 pantulan) kembali rapi ke kapsul idle.
+        let opening = self.expand_spring.target > self.expand_spring.value;
+        let cfg = match (self.settings.fast_motion, opening) {
+            (true, true) => SpringConfig {
+                stiffness: 295.0,
+                damping: 25.5,
                 epsilon: 0.002,
-            }
-        } else {
-            SpringConfig {
-                stiffness: 520.0,
-                damping: 46.0,
+            },
+            (true, false) => SpringConfig {
+                stiffness: 380.0,
+                damping: 38.5,
                 epsilon: 0.002,
-            }
+            },
+            (false, true) => SpringConfig {
+                stiffness: 205.0,
+                damping: 21.0,
+                epsilon: 0.002,
+            },
+            (false, false) => SpringConfig {
+                stiffness: 315.0,
+                damping: 35.0,
+                epsilon: 0.002,
+            },
         };
         let exp_moving = self.expand_spring.step(
             (dt_ms as f32) / 1000.0,
             cfg,
             self.settings.reduced_motion,
         );
+        // Transisi halus efek hover tombol/menu (`0.0 -> 1.0` dalam 110 ms)
+        if self.hovered_action != self.last_hovered_action {
+            self.last_hovered_action = self.hovered_action;
+            self.hover_anim_t = if self.hovered_action.is_some() { 0.15 } else { 0.0 };
+        }
+        let hover_moving = if self.hovered_action.is_some() && self.hover_anim_t < 1.0 {
+            if self.settings.reduced_motion {
+                self.hover_anim_t = 1.0;
+                false
+            } else {
+                self.hover_anim_t = (self.hover_anim_t + (dt_ms as f32) / 110.0).min(1.0);
+                self.hover_anim_t < 1.0
+            }
+        } else {
+            false
+        };
         let drag_moving = self.drag.tick(dt_ms, self.settings.reduced_motion);
         let prompter_moving = self.prompter.tick(dt_ms);
         let comp_moving = self.companion.tick_frame(dt_ms, self.settings.reduced_motion);
@@ -2490,6 +2545,7 @@ impl ShellState {
         let lyric_moving = self.lyric_slide.tick(dt_ms, self.settings.reduced_motion);
         self.blink_phase = 1.0 - self.companion.blink_openness;
         exp_moving
+            || hover_moving
             || drag_moving
             || prompter_moving
             || comp_moving
@@ -3203,5 +3259,39 @@ mod tests {
         st.on_windows_notifications(vec![fresh2], false);
         assert_eq!(st.unread_notifications, 2);
         assert!(st.companion.speech.is_none(), "Mode Senyap harus menahan popup");
+    }
+
+    #[test]
+    fn long_windows_notif_preserves_full_text_brand_color_and_bloom_settings() {
+        let mut st = ShellState::new(Settings::default());
+        st.on_windows_notifications(Vec::new(), true);
+        let long_msg = WindowsNotificationItem {
+            id: 777,
+            app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
+            app_name: "WhatsApp".into(),
+            title: "Rina".into(),
+            body: "File desain revisi final sudah beres, yuk dicek dulu sebelum dikirim!".into(),
+            arrival_unix_ms: 1_795_726_050_000,
+            category: crate::notifications::WindowsNotifCategory::Message,
+            unread: true,
+        };
+        assert!(st.on_windows_notifications(vec![long_msg], false));
+        let sp = st.companion.speech.as_ref().expect("speech aktif");
+        assert!(
+            sp.text.chars().count() > 45,
+            "Pesan panjang tidak boleh dipotong di 30 karakter: {}",
+            sp.text
+        );
+        assert_eq!(sp.custom_accent_hex, Some(0x25D366));
+        assert!(st.settings.notif_edge_bloom_enabled);
+        assert!(st.dispatch(UiAction::CycleNotifEdgeBloomMode));
+        assert_eq!(
+            st.settings.notif_edge_bloom_mode,
+            crate::settings::NotifBloomColorMode::Green
+        );
+        assert!(st.dispatch(UiAction::CycleNotifEdgeBloomIntensity));
+        assert_eq!(st.settings.notif_edge_bloom_intensity, 100);
+        assert!(st.dispatch(UiAction::ToggleNotifEdgeBloom));
+        assert!(!st.settings.notif_edge_bloom_enabled);
     }
 }

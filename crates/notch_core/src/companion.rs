@@ -1,5 +1,6 @@
 // [Diubah oleh Gemini - 2026-12-11] Mesin Living Idle Companion (6 kondisi: Idle/Scroll/Ketik/Musik/Meeting/Salat + napas organik, eye-tracking kursor, reaksi scroll, wink, sleepy z & wake surprise)
 
+use crate::notifications::{app_brand_color_for_context, resolve_display_app_label};
 use crate::physics::{Spring1D, SpringConfig};
 use crate::prayer::{format_hm, PrayerName, PrayerSchedule};
 use crate::settings::{Language, NotchPage};
@@ -89,6 +90,8 @@ pub struct CompanionSpeech {
     pub micro_text: String,
     /// Label waktu/status mungil (opsional, mis. `"17:58"` atau `"20s"`).
     pub badge: Option<String>,
+    /// Warna aksen merek aplikasi pengirim notif (mis. WhatsApp `#25D366`, Discord `#5865F2`) untuk efek bloom tepi notch.
+    pub custom_accent_hex: Option<u32>,
     pub target_page: Option<NotchPage>,
     pub remaining_secs: u16,
     pub total_secs: u16,
@@ -237,6 +240,7 @@ impl CompanionState {
             text,
             micro_text,
             badge,
+            custom_accent_hex: None,
             target_page,
             remaining_secs: duration_secs,
             total_secs: duration_secs.max(1),
@@ -474,9 +478,21 @@ impl CompanionState {
         );
     }
 
-    /// Menampilkan notifikasi Toast Windows nyata secara minimalis di kapsul Notch (0 suara ganda karena Windows sudah membunyikan suaranya).
+    /// Menampilkan notifikasi Toast Windows nyata secara adaptif di kapsul Notch (melebar saat pesan panjang,
+    /// membawa warna merek aplikasi untuk efek bloom tepi, dan 0 suara ganda).
     pub fn trigger_windows_notif(&mut self, app_name: &str, title: &str, body: &str) {
-        let app_clean = app_name.trim();
+        self.trigger_windows_notif_with_brand(app_name, app_name, title, body);
+    }
+
+    pub fn trigger_windows_notif_with_brand(
+        &mut self,
+        app_name: &str,
+        app_id: &str,
+        title: &str,
+        body: &str,
+    ) {
+        let app_resolved = resolve_display_app_label(app_name, app_id, title, body);
+        let app_clean = app_resolved.as_str();
         let title_clean = title.trim();
         let body_clean = body.trim();
 
@@ -500,14 +516,19 @@ impl CompanionState {
             format!("Notifikasi {app_clean}")
         };
 
-        let text = truncate_chars(&raw_text, 30);
-        let micro_src = if !title_clean.is_empty() && !title_clean.eq_ignore_ascii_case(app_clean) {
+        // Izinkan pesan panjang hingga 72 karakter agar kapsul melebar mulus mengikuti panjang isi pesan!
+        let text = truncate_chars(&raw_text, 72);
+        let micro_src = if !title_clean.is_empty() && !body_clean.is_empty() && !title_clean.eq_ignore_ascii_case(app_clean) {
+            format!("{short_app} · {title_clean}: {body_clean}")
+        } else if !title_clean.is_empty() && !title_clean.eq_ignore_ascii_case(app_clean) {
             format!("{short_app} · {title_clean}")
         } else {
             short_app.to_string()
         };
-        let micro = truncate_chars(&micro_src, 16);
-        let badge = Some(truncate_chars(short_app, 8));
+        let micro = truncate_chars(&micro_src, 34);
+        let badge = Some(truncate_chars(short_app, 10));
+        let duration = if text.chars().count() > 36 { 9 } else { 7 };
+        let brand_hex = app_brand_color_for_context(app_clean, app_id, title_clean, body_clean);
 
         self.show_speech(
             CompanionMood::WindowsNotif,
@@ -515,9 +536,12 @@ impl CompanionState {
             micro,
             badge,
             Some(NotchPage::Tools),
-            7,
+            duration,
             EyeExpression::Happy,
         );
+        if let Some(sp) = self.speech.as_mut() {
+            sp.custom_accent_hex = Some(brand_hex);
+        }
     }
 
     /// Reaksi mata ramah saat kursor mendekati kapsul idle.
@@ -1304,5 +1328,46 @@ mod tests {
         assert!(st.breath_phase != phase_before, "Fase napas hidup harus maju");
         assert!(st.gaze_x > 0.5 && st.gaze_x <= 2.2, "gaze_x ter-clamp lembut: {}", st.gaze_x);
         assert!(st.gaze_y < -0.3 && st.gaze_y >= -1.3, "gaze_y ter-clamp lembut: {}", st.gaze_y);
+    }
+
+    #[test]
+    fn whatsapp_via_browser_or_host_uses_whatsapp_green_instead_of_blue() {
+        let time = NaiveTime::from_hms_opt(19, 10, 0).unwrap();
+        let mut st = CompanionState::new(false, time, Language::Id);
+
+        // Kasus 1: WhatsApp Web melalui Chrome (attribution web.whatsapp.com di body)
+        st.trigger_windows_notif_with_brand(
+            "Chrome",
+            "Chrome",
+            "Rina",
+            "Presentasi siap dicek · web.whatsapp.com",
+        );
+        let sp1 = st.speech.as_ref().expect("speech aktif");
+        assert_eq!(
+            sp1.custom_accent_hex,
+            Some(0x25D366),
+            "WhatsApp Web dari Chrome wajib hijau WhatsApp #25D366, bukan biru Chrome"
+        );
+        assert_eq!(sp1.badge.as_deref(), Some("WA"));
+
+        // Kasus 2: Toast berlabel WhatsApp lewat host Windows (Explorer / PowerShell)
+        st.trigger_windows_notif_with_brand(
+            "PowerShell",
+            "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "WhatsApp · Rina",
+            "File desain revisi final sudah beres!",
+        );
+        let sp2 = st.speech.as_ref().expect("speech aktif");
+        assert_eq!(
+            sp2.custom_accent_hex,
+            Some(0x25D366),
+            "Notif WhatsApp melalui host Windows wajib hijau WhatsApp #25D366, bukan biru"
+        );
+        assert_eq!(sp2.badge.as_deref(), Some("WA"));
+
+        // Kasus 3: Notif Chrome biasa tanpa nama web-app tetap biru Chrome #4285F4
+        st.trigger_windows_notif_with_brand("Chrome", "Chrome", "Unduhan Selesai", "laporan.pdf");
+        let sp3 = st.speech.as_ref().expect("speech aktif");
+        assert_eq!(sp3.custom_accent_hex, Some(0x4285F4));
     }
 }

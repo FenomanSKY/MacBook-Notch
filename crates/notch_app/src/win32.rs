@@ -79,14 +79,15 @@ use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDR
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
     GetMessageW, GetWindowRect, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    RegisterWindowMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW,
-    MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    IDC_HAND, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
     WM_DROPFILES, WM_ERASEBKGND, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCHITTEST, WM_NCPAINT, WM_PAINT,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_POPUP, WS_SYSMENU,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -2477,11 +2478,33 @@ unsafe extern "system" fn main_wnd_proc(
                     let hov = app.main_hits.hit_test(lx, ly);
                     if hov != app.state.hovered_action {
                         app.state.hovered_action = hov;
+                        if hov.is_some() {
+                            app.state.hover_anim_t = 0.15;
+                            app.wake_animation();
+                        }
                         app.render_main();
                     }
                 }
             });
             return LRESULT(0);
+        }
+        WM_SETCURSOR => {
+            if (lparam.0 as u32 & 0xFFFF) == HTCLIENT {
+                let use_hand = with_app(|app| {
+                    if app.state.expanded {
+                        app.state.hovered_action.is_some()
+                    } else {
+                        true
+                    }
+                })
+                .unwrap_or(false);
+                if use_hand {
+                    if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(Some(cur));
+                        return LRESULT(1);
+                    }
+                }
+            }
         }
         WM_MOUSELEAVE => {
             with_app(|app| {
@@ -2857,9 +2880,14 @@ unsafe extern "system" fn main_wnd_proc(
                             .tick_living_ambient(dt_ms, app.state.settings.reduced_motion);
                     }
                 }
+                let prev_hover_t = app.state.hover_anim_t;
                 let moving = app.state.tick(dt_ms);
                 app.sync_window_position();
                 app.render_main();
+                if app.state.settings_open && (app.state.hover_anim_t - prev_hover_t).abs() > 0.001
+                {
+                    app.render_settings();
+                }
                 if app.state.prompter.open && app.state.prompter.playing {
                     app.sync_pro_windows();
                 }
@@ -3041,15 +3069,45 @@ unsafe extern "system" fn settings_wnd_proc(
     match msg {
         WM_MOUSEMOVE => {
             with_app(|app| {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut tme);
                 let dpi = GetDpiForWindow(hwnd) as f32;
                 let (x, y) = lparam_xy_dip(lparam, dpi.max(96.0));
                 let hov = app.settings_hits.hit_test(x, y);
                 if hov != app.state.hovered_action {
                     app.state.hovered_action = hov;
+                    if hov.is_some() {
+                        app.state.hover_anim_t = 0.15;
+                        app.wake_animation();
+                    }
                     app.render_settings();
                 }
             });
             return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            with_app(|app| {
+                if app.state.hovered_action.take().is_some() {
+                    app.render_settings();
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_SETCURSOR => {
+            if (lparam.0 as u32 & 0xFFFF) == HTCLIENT {
+                let use_hand = with_app(|app| app.state.hovered_action.is_some()).unwrap_or(false);
+                if use_hand {
+                    if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(Some(cur));
+                        return LRESULT(1);
+                    }
+                }
+            }
         }
         WM_LBUTTONDOWN => {
             with_app(|app| {
@@ -3929,6 +3987,7 @@ mod tests {
             corner_radius: idle_geo.corner_radius,
             concave_ear_radius: idle_geo.concave_ear_radius,
             is_anchored: true,
+            bloom_pad: 0.0,
         });
         apply_main_window_hit_region(hwnd, &hit_area, 1.0);
         unsafe {
@@ -4148,6 +4207,7 @@ mod tests {
             corner_radius: idle_geo.corner_radius,
             concave_ear_radius: idle_geo.concave_ear_radius,
             is_anchored: false,
+            bloom_pad: 0.0,
         });
         apply_main_window_hit_region(hwnd, &hit_area, 1.0);
         unsafe {

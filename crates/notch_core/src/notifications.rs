@@ -285,6 +285,141 @@ pub fn classify_notification(
     WindowsNotifCategory::System
 }
 
+/// Mengenali layanan/aplikasi populer dari string lowercase (baik AUMID native maupun attribution/judul web-app).
+fn detect_named_service(low: &str) -> Option<(&'static str, u32)> {
+    if low.contains("whatsapp") {
+        Some(("WhatsApp", 0x25D366)) // Hijau khas WhatsApp
+    } else if low.contains("discord") {
+        Some(("Discord", 0x5865F2)) // Blurple khas Discord
+    } else if low.contains("telegram") {
+        Some(("Telegram", 0x2AABEE)) // Biru langit khas Telegram
+    } else if low.contains("spotify") {
+        Some(("Spotify", 0x1DB954)) // Hijau khas Spotify
+    } else if low.contains("youtube") {
+        Some(("YouTube", 0xFF0033)) // Merah khas YouTube
+    } else if low.contains("instagram") {
+        Some(("Instagram", 0xE1306C)) // Magenta khas Instagram
+    } else if low.contains("slack") {
+        Some(("Slack", 0xE01E5A)) // Rose khas Slack
+    } else if low.contains("line.")
+        || low.ends_with(" line")
+        || low == "line"
+        || low.starts_with("line ")
+    {
+        Some(("LINE", 0x06C755)) // Hijau khas LINE
+    } else if low.contains("teams") {
+        Some(("Teams", 0x6264A7)) // Ungu-biru khas Microsoft Teams
+    } else if low.contains("meet.google.com") || low.contains("google meet") {
+        Some(("Meet", 0x00897B)) // Teal khas Google Meet
+    } else if low.contains("gmail") || low.contains("mail.google.com") {
+        Some(("Gmail", 0xEA4335)) // Merah khas Gmail
+    } else if low.contains("tiktok") {
+        Some(("TikTok", 0xFF0050)) // Merah-magenta khas TikTok
+    } else if low.contains("shopee") {
+        Some(("Shopee", 0xEE4D2D)) // Oranye khas Shopee
+    } else if low.contains("tokopedia") {
+        Some(("Tokopedia", 0x42B549)) // Hijau khas Tokopedia
+    } else if low.contains("github") {
+        Some(("GitHub", 0x8B5CF6)) // Ungu khas GitHub
+    } else {
+        None
+    }
+}
+
+fn is_browser_or_generic_host(low: &str) -> bool {
+    let hosts = [
+        "chrome",
+        "edge",
+        "msedge",
+        "opera",
+        "brave",
+        "firefox",
+        "vivaldi",
+        "arc",
+        "explorer",
+        "powershell",
+        "windows",
+        "shell",
+        "webview",
+    ];
+    hosts.iter().any(|h| low.contains(h))
+}
+
+/// Mengembalikan warna merek khas (RGB hex `0xRRGGBB`) berdasarkan nama aplikasi / AUMID Windows
+/// untuk efek bloom tepi notifikasi yang selaras dengan aplikasi pengirim.
+pub fn app_brand_color_hex(app_name: &str, app_id: &str) -> u32 {
+    let low = format!("{app_name} {app_id}").to_ascii_lowercase();
+    if let Some((_, hex)) = detect_named_service(&low) {
+        return hex;
+    }
+    if low.contains("opera") {
+        0xFA1E4E // Merah neon khas Opera GX
+    } else if low.contains("brave") {
+        0xFB542B // Oranye khas Brave
+    } else if low.contains("firefox") {
+        0xFF7139 // Oranye api Firefox
+    } else if low.contains("chrome") {
+        0x4285F4 // Biru Chrome
+    } else if low.contains("edge") {
+        0x0078D7 // Biru Microsoft Edge
+    } else if low.contains("vscode") || low.contains("vs code") || low.contains("visualstudiocode") {
+        0x007ACC // Biru VS Code
+    } else if low.contains("defender") || low.contains("security") {
+        0x30D158 // Hijau keamanan Windows Security
+    } else if low.contains("orca") {
+        0xA78BFA // Ungu lembut Orca
+    } else if low.contains("freedownloadmanager") || low.contains("fdm") {
+        0x38BDF8 // Cyan Free Download Manager
+    } else if low.contains("mail") || low.contains("outlook") {
+        0x0A84FF // Biru Mail/Outlook
+    } else if low.contains("calendar") || low.contains("kalender") || low.contains("alarm") || low.contains("clock") {
+        0xFF9F0A // Amber pengingat jadwal
+    } else if low.contains("powershell") || low.contains("terminal") {
+        0x3B82F6 // Biru cerah Terminal/PowerShell
+    } else {
+        0x0A84FF // Biru Apple bawaan
+    }
+}
+
+/// Sama seperti `app_brand_color_hex`, namun juga mengenali web-app / layanan yang dikirim lewat browser
+/// (mis. WhatsApp Web di Chrome/Opera/Edge, Discord Web, Telegram Web, YouTube, Gmail, Google Meet)
+/// atau host generik Windows sehingga warna bloom selalu cocok dengan layanan sebenarnya!
+pub fn app_brand_color_for_context(
+    app_name: &str,
+    app_id: &str,
+    title: &str,
+    body: &str,
+) -> u32 {
+    let app_low = format!("{app_name} {app_id}").to_ascii_lowercase();
+    if let Some((_, hex)) = detect_named_service(&app_low) {
+        return hex;
+    }
+    if is_browser_or_generic_host(&app_low) {
+        let ctx_low = format!("{title} {body}").to_ascii_lowercase();
+        if let Some((_, hex)) = detect_named_service(&ctx_low) {
+            return hex;
+        }
+    }
+    app_brand_color_hex(app_name, app_id)
+}
+
+/// Mengembalikan label aplikasi yang tampil di badge notifikasi (otomatis mengenali WhatsApp Web, Discord Web, dll. yang dikirim lewat browser/host).
+pub fn resolve_display_app_label(
+    app_name: &str,
+    app_id: &str,
+    title: &str,
+    body: &str,
+) -> String {
+    let app_low = format!("{app_name} {app_id}").to_ascii_lowercase();
+    if detect_named_service(&app_low).is_none() && is_browser_or_generic_host(&app_low) {
+        let ctx_low = format!("{title} {body}").to_ascii_lowercase();
+        if let Some((svc_name, _)) = detect_named_service(&ctx_low) {
+            return svc_name.to_string();
+        }
+    }
+    app_name.trim().to_string()
+}
+
 /// Mendeteksi apakah toast Windows adalah panggilan masuk WhatsApp.
 pub fn is_whatsapp_call_notification(
     app_id: &str,
@@ -542,5 +677,17 @@ mod tests {
         let ticks = 116_444_736_000_000_000_i64 + (unix_ms as i64) * 10_000;
         assert_eq!(filetime_to_unix_ms(ticks, 999), unix_ms);
         assert_eq!(filetime_to_unix_ms(0, 999), 999);
+    }
+
+    #[test]
+    fn maps_app_brand_colors_for_notification_edge_bloom() {
+        assert_eq!(
+            app_brand_color_hex("WhatsApp", "5319275A.WhatsAppDesktop!App"),
+            0x25D366
+        );
+        assert_eq!(app_brand_color_hex("Discord", "com.squirrel.Discord"), 0x5865F2);
+        assert_eq!(app_brand_color_hex("Telegram", "Telegram.TelegramDesktop"), 0x2AABEE);
+        assert_eq!(app_brand_color_hex("Opera GX", "OperaGXStable"), 0xFA1E4E);
+        assert_eq!(app_brand_color_hex("Orca", "com.stablyai.orca"), 0xA78BFA);
     }
 }

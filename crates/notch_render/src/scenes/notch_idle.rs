@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + Garis Bloom Glass Island + Animasi Idle Aya Notch (IntroHello 372 DIP, CenterEyes+Hai!, Tactile Scale+Drop Burst, PeriodicPeek) + Live Lyrics Ticker
+// [Diubah oleh Gemini - 2026-12-12] Render 5 bentuk Idle Notch + Garis Bloom Glass Island + Animasi Idle Aya Notch + Live Lyrics Ticker + Notif Adaptif Lebar & Bloom Tepi Warna Aplikasi
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -18,7 +18,7 @@ use notch_core::settings::{
 use notch_core::theme::{Rgba, ThemePalette};
 use std::f32::consts::PI;
 
-/// Hasil geometri idle aktual (sudah memperhitungkan offset Drag-Aside & gaya notif) untuk hit-testing & `SetWindowRgn` Win32.
+/// Hasil geometri idle aktual (sudah memperhitungkan offset Drag-Aside, gaya notif, & pendar luar bloom) untuk hit-testing & `SetWindowRgn` Win32.
 #[derive(Debug, Clone)]
 pub struct IdleRenderBounds {
     pub primary: RectF,
@@ -27,6 +27,8 @@ pub struct IdleRenderBounds {
     pub corner_radius: f32,
     pub concave_ear_radius: f32,
     pub is_anchored: bool,
+    /// Padding pendar luar (`> 0` hanya saat notif edge-bloom aktif) agar `SetWindowRgn` tidak memotong halo cahaya, sementara `contains()` tetap ketat di kapsul inti.
+    pub bloom_pad: f32,
 }
 
 impl IdleRenderBounds {
@@ -62,6 +64,28 @@ impl IdleRenderBounds {
         }
         if let Some(badge) = self.extra {
             out.push((badge, 10.0));
+        }
+        out
+    }
+
+    /// Kontur wilayah piksel untuk `SetWindowRgn` DWM: menyertakan margin halo bloom ketika notifikasi edge-bloom aktif
+    /// agar pendar warna di sekeliling kapsul tampil halus tanpa terpotong tepi kaku.
+    pub fn region_shapes(&self) -> Vec<(RectF, f32)> {
+        let mut out = self.hit_shapes();
+        if self.bloom_pad > 0.5 {
+            let pad = self.bloom_pad;
+            let expand_bloom = |r: RectF, rad: f32| {
+                let nx = (r.x - pad).max(0.0);
+                let ny = (r.y - pad * 0.72).max(0.0);
+                let nw = r.w + (r.x - nx) + pad;
+                let nh = r.h + (r.y - ny) + pad * 1.1;
+                let nr = (rad + pad * 0.75).min(nh * 0.5);
+                (RectF::new(nx, ny, nw, nh), nr)
+            };
+            out.push(expand_bloom(self.primary, self.corner_radius));
+            if let Some(sec) = self.secondary {
+                out.push(expand_bloom(sec, self.corner_radius));
+            }
         }
         out
     }
@@ -151,6 +175,7 @@ pub fn render_idle_with_y_offset(
             corner_radius: rad,
             concave_ear_radius: if shape == NotchShape::Attached { 12.0 * scale } else { 0.0 },
             is_anchored,
+            bloom_pad: 0.0,
         };
     }
 
@@ -207,6 +232,7 @@ pub fn render_idle_with_y_offset(
                 corner_radius: 0.0,
                 concave_ear_radius: 0.0,
                 is_anchored,
+                bloom_pad: 0.0,
             };
         }
         // Transisi morph halus antara kapsul OLED & Garis Bloom Glass Island tepi atas
@@ -245,6 +271,7 @@ pub fn render_idle_with_y_offset(
             corner_radius: cur_r,
             concave_ear_radius: 0.0,
             is_anchored,
+            bloom_pad: 0.0,
         };
     }
 
@@ -284,6 +311,7 @@ pub fn render_idle_with_y_offset(
                 corner_radius: rad,
                 concave_ear_radius: 0.0,
                 is_anchored,
+                bloom_pad: 0.0,
             };
         }
     }
@@ -357,6 +385,7 @@ pub fn render_idle_with_y_offset(
                         0.0
                     },
                     is_anchored,
+                    bloom_pad: 0.0,
                 };
             }
         }
@@ -372,6 +401,7 @@ pub fn render_idle_with_y_offset(
                 corner_radius: 0.0,
                 concave_ear_radius: 0.0,
                 is_anchored,
+                bloom_pad: 0.0,
             };
         }
         NotchShape::Attached => {
@@ -444,11 +474,17 @@ pub fn render_idle_with_y_offset(
 
     // Gaya 2 (`SideWing`): kapsul idle utama UTUH 100%, sayap mini OLED identik mekar tepat di sebelah kanan!
     let mut secondary_bounds = geo.secondary;
+    let mut wing_bloom_pad = 0.0_f32;
     if is_anchored && state.companion.is_speaking() {
         if let Some(speech) = &state.companion.speech {
             if state.settings.notif_ui_style == NotifUiStyle::SideWing {
-                if let Some(wing) = render_side_wing_pill(c, canvas_w, &geo, speech, state, p) {
+                if let Some((wing, has_bloom)) =
+                    render_side_wing_pill(c, canvas_w, &geo, speech, state, p)
+                {
                     secondary_bounds = Some(wing);
+                    if has_bloom {
+                        wing_bloom_pad = 11.0 * (f32::from(state.settings.scale_percent) / 100.0);
+                    }
                 }
             }
         }
@@ -506,10 +542,36 @@ pub fn render_idle_with_y_offset(
         corner_radius: geo.corner_radius,
         concave_ear_radius: geo.concave_ear_radius,
         is_anchored,
+        bloom_pad: wing_bloom_pad,
     }
 }
 
-/// Gaya 2 (`SideWing`): kapsul mini terpisah tepat di kanan kapsul idle (tinggi, radius, & material OLED 100% identik).
+/// Menentukan warna aksen isi, warna bloom tepi (opsional sesuai Pengaturan), dan ikon notifikasi.
+fn resolve_notif_colors(
+    speech: &CompanionSpeech,
+    state: &ShellState,
+    p: &ThemePalette,
+) -> (Rgba, Option<Rgba>, IconKind) {
+    let (default_accent, icon_kind) = mood_visuals(speech.mood, p);
+    let accent = speech
+        .custom_accent_hex
+        .map(|hex| Rgba::from_hex(hex, 1.0))
+        .unwrap_or(default_accent);
+    let edge_bloom = if state.settings.notif_edge_bloom_enabled {
+        let bloom = state
+            .settings
+            .notif_edge_bloom_mode
+            .fixed_hex()
+            .map(|hex| Rgba::from_hex(hex, 1.0))
+            .unwrap_or(accent);
+        Some(bloom)
+    } else {
+        None
+    };
+    (accent, edge_bloom, icon_kind)
+}
+
+/// Gaya 2 (`SideWing`): kapsul mini terpisah tepat di kanan kapsul idle (melebar adaptif + bloom tepi warna aplikasi).
 fn render_side_wing_pill(
     c: &Canvas<'_>,
     canvas_w: f32,
@@ -517,7 +579,7 @@ fn render_side_wing_pill(
     speech: &CompanionSpeech,
     state: &ShellState,
     p: &ThemePalette,
-) -> Option<RectF> {
+) -> Option<(RectF, bool)> {
     let scale = f32::from(state.settings.scale_percent) / 100.0;
     let t = state.companion.speech_spring.value.clamp(0.0, 1.0);
     if t <= 0.05 {
@@ -525,21 +587,31 @@ fn render_side_wing_pill(
     }
     let reveal = state.companion.speech_reveal.clamp(0.15, 1.0);
     let alpha = (t * reveal).clamp(0.0, 1.0);
-    let (accent, icon_kind) = mood_visuals(speech.mood, p);
+    let (accent, edge_bloom, icon_kind) = resolve_notif_colors(speech, state, p);
+    let bloom_intensity = (f32::from(state.settings.notif_edge_bloom_intensity) / 100.0) * t;
+    let bloom_pulse = if state.settings.reduced_motion {
+        0.92
+    } else {
+        0.84 + 0.16 * (state.companion.breath_phase * 1.4).sin().abs()
+    };
 
     let anchor_right = geo.secondary.unwrap_or(geo.primary).right();
     let gap = 6.0 * scale;
     let label = &speech.micro_text;
-    let est_w = (32.0 + (label.chars().count() as f32) * 6.4) * scale;
-    let max_avail = (canvas_w - anchor_right - gap - 8.0 * scale).max(76.0);
-    let target_w = est_w.clamp(94.0 * scale, max_avail.min(168.0 * scale));
+    let est_w = (38.0 + (label.chars().count() as f32) * 6.55) * scale;
+    let max_avail = (canvas_w - anchor_right - gap - 18.0 * scale).max(76.0);
+    let target_w = est_w.clamp(96.0 * scale, max_avail.min(280.0 * scale));
     let w = (24.0 * scale + (target_w - 24.0 * scale) * t).min(max_avail);
     let h = geo.primary.h;
     let y = geo.primary.y;
     let rect = RectF::new(anchor_right + gap, y, w, h);
     let radius = h * 0.5;
 
-    // Cangkang hitam OLED 100% identik dengan kapsul idle utama (0 border neon)
+    if let Some(bloom_col) = edge_bloom {
+        c.draw_notif_edge_bloom_outer(rect, radius, bloom_col, bloom_intensity, bloom_pulse);
+    }
+
+    // Cangkang hitam OLED 100% identik dengan kapsul idle utama
     draw_capsule_shell(c, rect, radius, p);
 
     if t > 0.35 {
@@ -565,11 +637,15 @@ fn render_side_wing_pill(
         );
     }
 
-    Some(rect)
+    if let Some(bloom_col) = edge_bloom {
+        c.draw_notif_edge_bloom_rim(rect, radius, bloom_col, bloom_intensity, bloom_pulse);
+    }
+
+    Some((rect, edge_bloom.is_some()))
 }
 
 /// Merender 4 gaya UI notif 1-kapsul (`InlineMinimal`, `MicroWhisper`, `SplitPill`, `PulseDot`)
-/// dengan tinggi, siluet, & material OLED yang 100% menyatu dengan kapsul idle (ringkas, tanpa border neon/bar norak).
+/// yang melebar secara adaptif untuk pesan panjang + pendar cahaya bloom tepi warna aplikasi (opsional).
 #[allow(clippy::too_many_arguments)]
 fn render_minimal_notif_capsule(
     c: &Canvas<'_>,
@@ -586,7 +662,13 @@ fn render_minimal_notif_capsule(
     let style = state.settings.notif_ui_style;
     let t = state.companion.speech_spring.value.clamp(0.0, 1.0);
     let reveal = state.companion.speech_reveal.clamp(0.15, 1.0);
-    let (accent, icon_kind) = mood_visuals(speech.mood, p);
+    let (accent, edge_bloom, icon_kind) = resolve_notif_colors(speech, state, p);
+    let bloom_intensity = (f32::from(state.settings.notif_edge_bloom_intensity) / 100.0) * t;
+    let bloom_pulse = if state.settings.reduced_motion {
+        0.92
+    } else {
+        0.84 + 0.16 * (state.companion.breath_phase * 1.4).sin().abs()
+    };
 
     // Tinggi IDENTIK 100% dengan kapsul idle aktif (hanya Minimal garis 7 DIP mekar jadi 24 DIP ramping!)
     let target_h = if shape == NotchShape::Minimal {
@@ -598,31 +680,33 @@ fn render_minimal_notif_capsule(
     let is_thin = target_h <= 26.0 * scale;
     let font_sz = if is_thin { 11.0 } else { 12.0 } * scale;
 
-    // Hitung lebar ringkas sesuai gaya UI yang dipilih (tidak pernah kepanjangan!)
+    // Hitung lebar adaptif sesuai panjang pesan & gaya UI (melebar mulus untuk pesan panjang hingga ~560 DIP!)
     let target_w = match style {
         NotifUiStyle::MicroWhisper => {
-            // Hampir sama persis lebarnya dengan kapsul idle!
-            let est = (56.0 + (speech.micro_text.chars().count() as f32) * 6.5) * scale;
-            est.clamp(base_geo.primary.w, 252.0 * scale)
+            let est = (58.0 + (speech.micro_text.chars().count() as f32) * 6.55) * scale;
+            est.clamp(base_geo.primary.w, 368.0 * scale)
         }
         NotifUiStyle::SplitPill => {
-            // Kiri notif ringkas | pembatas tipis | kanan jam asli + mata
-            let est = (116.0 + (speech.text.chars().count() as f32) * 6.2) * scale;
-            est.clamp(268.0 * scale, 326.0 * scale)
+            // Kiri notif adaptif | pembatas tipis | kanan jam asli + mata
+            let est = (130.0 + (speech.text.chars().count() as f32) * 6.55) * scale;
+            est.clamp(268.0 * scale, 560.0 * scale)
         }
         NotifUiStyle::PulseDot => {
             let line_len = speech.text.chars().count()
                 + speech.badge.as_ref().map_or(0, |b| b.chars().count() + 3);
-            let est = (54.0 + (line_len as f32) * 6.1) * scale;
-            est.clamp(228.0 * scale, 294.0 * scale)
+            let est = (64.0 + (line_len as f32) * 6.45) * scale;
+            est.clamp(228.0 * scale, 520.0 * scale)
         }
         NotifUiStyle::InlineMinimal | NotifUiStyle::SideWing => {
-            let badge_extra = if speech.badge.is_some() { 38.0 } else { 0.0 };
-            let est = (64.0 + badge_extra + (speech.text.chars().count() as f32) * 6.2) * scale;
-            est.clamp(236.0 * scale, 308.0 * scale)
+            let badge_extra = match &speech.badge {
+                Some(b) => ((b.chars().count() as f32) * 6.4 + 14.0).clamp(38.0, 102.0),
+                None => 0.0,
+            };
+            let est = (72.0 + badge_extra + (speech.text.chars().count() as f32) * 6.55) * scale;
+            est.clamp(236.0 * scale, 540.0 * scale)
         }
     }
-    .min(canvas_w - 32.0);
+    .min((canvas_w - 48.0).max(base_geo.primary.w));
 
     let w = base_geo.primary.w + (target_w - base_geo.primary.w) * t;
     let base_y = match shape {
@@ -631,7 +715,7 @@ fn render_minimal_notif_capsule(
         _ => base_geo.primary.y - total_oy,
     };
     let y = base_y + total_oy;
-    let margin = 16.0 * scale;
+    let margin = 24.0 * scale;
     let x_home = match state.settings.anchor {
         HorizontalAnchor::Left => margin,
         HorizontalAnchor::Center => (canvas_w - w) * 0.5,
@@ -649,7 +733,12 @@ fn render_minimal_notif_capsule(
         h * 0.5
     };
 
-    // Cangkang hitam OLED 100% identik dengan kapsul idle — menyatu mulus, 0 border neon!
+    // Lapisan bloom cahaya warna aplikasi di sekeliling tepi kapsul notifikasi (opsional via Pengaturan)
+    if let Some(bloom_col) = edge_bloom {
+        c.draw_notif_edge_bloom_outer(rect, radius, bloom_col, bloom_intensity, bloom_pulse);
+    }
+
+    // Cangkang hitam OLED 100% identik dengan kapsul idle
     if shape == NotchShape::Attached {
         c.draw_attached_notch(rect, radius, ear, p.shell_bg, p.shell_border);
     } else {
@@ -665,7 +754,7 @@ fn render_minimal_notif_capsule(
 
         match style {
             NotifUiStyle::MicroWhisper => {
-                // Kiri: ikon mikro | Tengah: teks super singkat | Kanan: mata hidup
+                // Kiri: ikon mikro | Tengah: teks ringkas adaptif | Kanan: mata hidup
                 let icon_r = RectF::new(
                     rect.x + pad_x,
                     rect.center_y() - icon_sz * 0.5,
@@ -686,7 +775,7 @@ fn render_minimal_notif_capsule(
                 draw_right_companion_indicator(c, eyes_rect, speech, state, p, accent, alpha);
             }
             NotifUiStyle::SplitPill => {
-                // Kiri: ikon mikro + teks singkat | Pembatas tipis | Kanan: jam aktual + mata hidup
+                // Kiri: ikon mikro + teks adaptif | Pembatas tipis | Kanan: jam aktual + mata hidup
                 let clock_w = 38.0 * scale;
                 let clock_rect = RectF::new(
                     eyes_rect.x - clock_w - 4.0 * scale,
@@ -756,7 +845,7 @@ fn render_minimal_notif_capsule(
                 draw_right_companion_indicator(c, eyes_rect, speech, state, p, accent, alpha);
             }
             NotifUiStyle::InlineMinimal | NotifUiStyle::SideWing => {
-                // Default paling menyatu: ikon mikro + teks singkat + jam/label polos tipis + mata hidup
+                // Default paling menyatu: ikon mikro + teks adaptif + label aplikasi/jam tipis + mata hidup
                 let icon_r = RectF::new(
                     rect.x + pad_x,
                     rect.center_y() - icon_sz * 0.5,
@@ -767,7 +856,7 @@ fn render_minimal_notif_capsule(
 
                 let mut text_right = eyes_rect.x - 6.0 * scale;
                 if let Some(badge) = &speech.badge {
-                    let bw = 34.0 * scale;
+                    let bw = ((badge.chars().count() as f32) * 6.4 + 6.0).clamp(34.0, 92.0) * scale;
                     let br = RectF::new(eyes_rect.x - bw - 5.0 * scale, rect.y, bw, rect.h);
                     c.draw_text(
                         badge,
@@ -795,6 +884,11 @@ fn render_minimal_notif_capsule(
         }
     }
 
+    // Rim cahaya tipis di tepi kapsul notifikasi sesudah isi OLED agar tepi menyala bersih
+    if let Some(bloom_col) = edge_bloom {
+        c.draw_notif_edge_bloom_rim(rect, radius, bloom_col, bloom_intensity, bloom_pulse);
+    }
+
     IdleRenderBounds {
         primary: rect,
         secondary: None,
@@ -802,6 +896,7 @@ fn render_minimal_notif_capsule(
         corner_radius: radius,
         concave_ear_radius: ear,
         is_anchored: true,
+        bloom_pad: if edge_bloom.is_some() { 11.0 * scale } else { 0.0 },
     }
 }
 

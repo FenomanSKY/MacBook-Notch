@@ -1,4 +1,4 @@
-// [Diubah oleh Gemini - 2026-12-08] Primitif widget Direct2D bergaya Aya Notch (flat borderless cards, iOS toggles, nav icons, HitMap 0-overlap)
+// [Diubah oleh Gemini - 2026-12-12] Primitif widget Direct2D bergaya Aya Notch + Efek Hover Taktil Global (micro-lift, sheen, luminous rim, halo) di seluruh tombol & menu
 
 use crate::canvas::{Canvas, TextAlign, TextWeight};
 use crate::icons::{draw_icon, IconKind};
@@ -16,11 +16,36 @@ pub struct HitTarget {
 #[derive(Debug, Default, Clone)]
 pub struct HitMap {
     pub items: Vec<HitTarget>,
+    /// Aksi yang sedang disentuh kursor pada frame ini (otomatis memberi efek hover ke SEMUA widget).
+    pub hovered: Option<UiAction>,
+    /// Faktor animasi hover halus (`0.0..=1.0`, ease-out cubic ~110 ms).
+    pub hover_t: f32,
 }
 
 impl HitMap {
     pub fn clear(&mut self) {
         self.items.clear();
+    }
+
+    pub fn set_hover_state(&mut self, hovered: Option<UiAction>, hover_t: f32) {
+        self.hovered = hovered;
+        let t = hover_t.clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        self.hover_t = 1.0 - inv * inv * inv;
+    }
+
+    #[inline]
+    pub fn is_hovered(&self, action: UiAction) -> bool {
+        self.hovered == Some(action)
+    }
+
+    #[inline]
+    pub fn hover_factor(&self, action: UiAction) -> f32 {
+        if self.hovered == Some(action) {
+            self.hover_t.max(0.25)
+        } else {
+            0.0
+        }
     }
 
     pub fn push(&mut self, rect: RectF, action: UiAction) {
@@ -41,14 +66,28 @@ impl HitMap {
     }
 }
 
-/// Menggambar kartu modul datar bergaya Aya Notch (tanpa garis border tebal yang berisik).
+#[inline]
+fn inflate_rect(r: RectF, pad: f32) -> RectF {
+    RectF::new(r.x - pad, r.y - pad, r.w + pad * 2.0, r.h + pad * 2.0)
+}
+
+/// Menggambar kartu modul datar bergaya Aya Notch dengan efek hover luminous rim & micro-glow saat disentuh kursor.
 pub fn draw_card(c: &Canvas<'_>, rect: RectF, radius: f32, p: &ThemePalette, hovered: bool) {
+    if hovered {
+        let glow_r = inflate_rect(rect, 1.8);
+        c.fill_rounded_rect(glow_r, radius + 1.5, p.accent_blue.with_alpha(0.14));
+    }
+    let draw_r = if hovered { inflate_rect(rect, 0.7) } else { rect };
+    let draw_rad = if hovered { radius + 0.5 } else { radius };
     c.fill_rounded_rect(
-        rect,
-        radius,
+        draw_r,
+        draw_rad,
         if hovered { p.card_hover_bg } else { p.card_bg },
     );
-    if p.card_border.a > 0.08 {
+    if hovered {
+        c.fill_rounded_rect(draw_r, draw_rad, Rgba::from_hex(0xFFFFFF, 0.055));
+        c.stroke_rounded_rect(draw_r, draw_rad, 1.05, Rgba::from_hex(0xFFFFFF, 0.28));
+    } else if p.card_border.a > 0.08 {
         c.stroke_rounded_rect(rect, radius, 0.8, p.card_border);
     }
 }
@@ -66,9 +105,10 @@ pub fn draw_pill_button(
     action: UiAction,
     p: &ThemePalette,
 ) {
+    let is_hov = hovered || hits.is_hovered(action);
     let bg = if active {
         p.pill_active_bg
-    } else if hovered {
+    } else if is_hov {
         p.card_hover_bg
     } else {
         p.card_bg
@@ -81,7 +121,7 @@ pub fn draw_pill_button(
     draw_colored_pill(c, hits, rect, label, icon, bg, fg, action);
 }
 
-/// Menggambar tombol pil dengan warna latar & teks khusus (mis. biru `+250 ml` atau amber `Mulai`).
+/// Menggambar tombol pil dengan warna latar & teks khusus + efek hover otomatis (micro-lift, halo, frosted sheen, rim kilau).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_colored_pill(
     c: &Canvas<'_>,
@@ -93,28 +133,47 @@ pub fn draw_colored_pill(
     fg: Rgba,
     action: UiAction,
 ) {
-    let radius = rect.h * 0.5;
-    c.fill_rounded_rect(rect, radius, bg);
+    let ht = hits.hover_factor(action);
+    let draw_r = if ht > 0.01 {
+        let lift = 0.95 * ht;
+        let glow_pad = 2.4 * ht;
+        let glow_col = if bg.r + bg.g + bg.b > 0.55 {
+            bg.with_alpha(0.24 * ht)
+        } else {
+            fg.with_alpha(0.20 * ht)
+        };
+        let gr = inflate_rect(rect, glow_pad);
+        c.fill_rounded_rect(gr, gr.h * 0.5, glow_col);
+        inflate_rect(rect, lift)
+    } else {
+        rect
+    };
+    let radius = draw_r.h * 0.5;
+    c.fill_rounded_rect(draw_r, radius, bg);
+    if ht > 0.01 {
+        c.fill_rounded_rect(draw_r, radius, Rgba::from_hex(0xFFFFFF, 0.13 * ht));
+        c.stroke_rounded_rect(draw_r, radius, 1.0, Rgba::from_hex(0xFFFFFF, 0.36 * ht));
+    }
     if let Some(kind) = icon {
-        let icon_sz = (rect.h * 0.52).clamp(10.0, 14.0);
+        let icon_sz = (draw_r.h * 0.52).clamp(10.0, 14.0);
         let icon_box = RectF::new(
-            rect.x + 8.0,
-            rect.center_y() - icon_sz * 0.5,
+            draw_r.x + 8.0,
+            draw_r.center_y() - icon_sz * 0.5,
             icon_sz,
             icon_sz,
         );
         draw_icon(c, kind, icon_box, fg);
         let text_r = RectF::new(
             icon_box.right() + 4.0,
-            rect.y,
-            (rect.right() - icon_box.right() - 10.0).max(8.0),
-            rect.h,
+            draw_r.y,
+            (draw_r.right() - icon_box.right() - 10.0).max(8.0),
+            draw_r.h,
         );
         c.draw_text(label, text_r, 11.0, TextWeight::SemiBold, TextAlign::Left, fg);
     } else {
         c.draw_text(
             label,
-            rect.inset(2.0),
+            draw_r.inset(2.0),
             11.0,
             TextWeight::SemiBold,
             TextAlign::Center,
@@ -124,7 +183,7 @@ pub fn draw_colored_pill(
     hits.push(rect, action);
 }
 
-/// Menggambar tombol ikon bundar halus (gaya header kanan Aya: tanpa border keras).
+/// Menggambar tombol ikon bundar halus (gaya header kanan Aya) dengan micro-lift & halo saat kursor menyentuh.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_icon_button(
     c: &Canvas<'_>,
@@ -136,27 +195,61 @@ pub fn draw_icon_button(
     action: UiAction,
     p: &ThemePalette,
 ) {
+    let ht = if hovered {
+        hits.hover_factor(action).max(0.85)
+    } else {
+        hits.hover_factor(action)
+    };
+    let is_hov = ht > 0.01;
+    let draw_r = if is_hov {
+        let gr = inflate_rect(rect, 2.2 * ht);
+        c.fill_rounded_rect(
+            gr,
+            gr.h * 0.5,
+            if active {
+                p.accent_blue.with_alpha(0.24 * ht)
+            } else {
+                Rgba::from_hex(0xFFFFFF, 0.10 * ht)
+            },
+        );
+        inflate_rect(rect, 1.0 * ht)
+    } else {
+        rect
+    };
     let bg = if active {
-        p.accent_blue.with_alpha(0.28)
-    } else if hovered {
+        p.accent_blue.with_alpha(0.28 + 0.14 * ht)
+    } else if is_hov {
         p.card_hover_bg
     } else {
         p.card_bg.with_alpha(0.85)
     };
     let fg = if active {
         p.accent_blue
-    } else if hovered {
+    } else if is_hov {
         p.text_primary
     } else {
         p.text_secondary
     };
-    c.fill_rounded_rect(rect, rect.h * 0.5, bg);
-    let pad = (rect.w.min(rect.h) * 0.24).clamp(3.5, 6.0);
-    draw_icon(c, icon, rect.inset(pad), fg);
+    c.fill_rounded_rect(draw_r, draw_r.h * 0.5, bg);
+    if is_hov {
+        c.fill_rounded_rect(draw_r, draw_r.h * 0.5, Rgba::from_hex(0xFFFFFF, 0.12 * ht));
+        c.stroke_rounded_rect(
+            draw_r,
+            draw_r.h * 0.5,
+            1.0,
+            if active {
+                p.accent_blue.with_alpha(0.65 * ht)
+            } else {
+                Rgba::from_hex(0xFFFFFF, 0.34 * ht)
+            },
+        );
+    }
+    let pad = (draw_r.w.min(draw_r.h) * 0.24).clamp(3.5, 6.0);
+    draw_icon(c, icon, draw_r.inset(pad), fg);
     hits.push(rect, action);
 }
 
-/// Menggambar satu ikon navigasi bawah ala Aya Notch (lingkaran biru lembut di ikon aktif).
+/// Menggambar satu ikon navigasi bawah ala Aya Notch dengan efek hover halo, micro-lift, dan rim berkilau.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_nav_icon_item(
     c: &Canvas<'_>,
@@ -168,22 +261,55 @@ pub fn draw_nav_icon_item(
     action: UiAction,
     p: &ThemePalette,
 ) {
+    let ht = if hovered {
+        hits.hover_factor(action).max(0.85)
+    } else {
+        hits.hover_factor(action)
+    };
+    let is_hov = ht > 0.01;
+    let draw_r = if is_hov {
+        let gr = inflate_rect(rect, 2.2 * ht);
+        c.fill_rounded_rect(
+            gr,
+            gr.h * 0.5,
+            if active {
+                p.accent_blue.with_alpha(0.22 * ht)
+            } else {
+                Rgba::from_hex(0xFFFFFF, 0.09 * ht)
+            },
+        );
+        inflate_rect(rect, 1.15 * ht)
+    } else {
+        rect
+    };
     if active {
-        c.fill_rounded_rect(rect, rect.h * 0.5, p.accent_blue.with_alpha(0.26));
-    } else if hovered {
-        c.fill_rounded_rect(rect, rect.h * 0.5, p.card_hover_bg.with_alpha(0.85));
+        c.fill_rounded_rect(draw_r, draw_r.h * 0.5, p.accent_blue.with_alpha(0.26 + 0.10 * ht));
+    } else if is_hov {
+        c.fill_rounded_rect(draw_r, draw_r.h * 0.5, p.card_hover_bg.with_alpha(0.92));
+    }
+    if is_hov {
+        c.stroke_rounded_rect(
+            draw_r,
+            draw_r.h * 0.5,
+            0.95,
+            if active {
+                p.accent_blue.with_alpha(0.65 * ht)
+            } else {
+                Rgba::from_hex(0xFFFFFF, 0.32 * ht)
+            },
+        );
     }
     let fg = if active {
         p.accent_blue
-    } else if hovered {
+    } else if is_hov {
         p.text_primary
     } else {
         p.text_secondary.with_alpha(0.82)
     };
-    let icon_sz = (rect.w.min(rect.h) * 0.58).clamp(10.0, 14.0);
+    let icon_sz = (draw_r.w.min(draw_r.h) * (0.58 + 0.06 * ht)).clamp(10.0, 15.0);
     let icon_r = RectF::new(
-        rect.center_x() - icon_sz * 0.5,
-        rect.center_y() - icon_sz * 0.5,
+        draw_r.center_x() - icon_sz * 0.5,
+        draw_r.center_y() - icon_sz * 0.5,
         icon_sz,
         icon_sz,
     );
@@ -191,7 +317,7 @@ pub fn draw_nav_icon_item(
     hits.push(rect, action);
 }
 
-/// Menggambar saklar geser iOS/Aya (biru saat ON, abu gelap saat OFF, kenop putih bulat).
+/// Menggambar saklar geser iOS/Aya (biru saat ON, abu gelap saat OFF, kenop putih + halo hover saat disentuh).
 pub fn draw_ios_toggle(
     c: &Canvas<'_>,
     hits: &mut HitMap,
@@ -200,14 +326,27 @@ pub fn draw_ios_toggle(
     action: UiAction,
     p: &ThemePalette,
 ) {
+    let ht = hits.hover_factor(action);
     let radius = rect.h * 0.5;
+    if ht > 0.01 {
+        let gr = inflate_rect(rect, 2.0 * ht);
+        let halo = if on {
+            p.accent_blue.with_alpha(0.32 * ht)
+        } else {
+            Rgba::from_hex(0xFFFFFF, 0.14 * ht)
+        };
+        c.fill_rounded_rect(gr, gr.h * 0.5, halo);
+    }
     let track_color = if on {
         p.accent_blue
     } else {
         p.card_hover_bg
     };
     c.fill_rounded_rect(rect, radius, track_color);
-    let knob_r = (rect.h * 0.5 - 2.2).max(4.0);
+    if ht > 0.01 {
+        c.stroke_rounded_rect(rect, radius, 1.0, Rgba::from_hex(0xFFFFFF, 0.42 * ht));
+    }
+    let knob_r = (rect.h * 0.5 - 2.2 + 0.55 * ht).max(4.0);
     let knob_x = if on {
         rect.right() - radius
     } else {

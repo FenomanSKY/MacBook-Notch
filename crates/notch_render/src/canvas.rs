@@ -546,6 +546,175 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Menggambar efek bloom cahaya warna lembut di sekeliling tepi kapsul notifikasi (menyesuaikan warna aplikasi).
+    /// Dipanggil SEBELUM dan/atau SESUDAH cangkang hitam OLED: pendar luar halus (5 lapis Gaussian + spill radial bawah)
+    /// tanpa tepi kotak kaku, plus garis rim tipis berkilau di sekeliling kapsul.
+    pub fn draw_notif_edge_bloom_outer(
+        &self,
+        rect: RectF,
+        radius: f32,
+        color: Rgba,
+        intensity: f32,
+        pulse: f32,
+    ) {
+        let strength = (intensity * pulse).clamp(0.0, 1.0);
+        if strength <= 0.015 {
+            return;
+        }
+        // 1. Pendar luar 4-lapis perimeter halus memudar secara Gaussian
+        let rings: [(f32, f32); 4] = [
+            (6.2, 0.055),
+            (4.1, 0.11),
+            (2.3, 0.19),
+            (1.0, 0.30),
+        ];
+        for (pad, a) in rings {
+            let outer = RectF::new(
+                rect.x - pad,
+                (rect.y - pad * 0.65).max(0.0),
+                rect.w + pad * 2.0,
+                rect.h + pad * 1.65,
+            );
+            let r = (radius + pad * 0.72).min(outer.h * 0.5);
+            self.fill_rounded_rect(outer, r, color.with_alpha((a * strength).clamp(0.0, 0.62)));
+        }
+
+        // 2. Spill cahaya radial lembut di bawah tengah kapsul notifikasi
+        let spill = RectF::new(
+            rect.x - 10.0,
+            rect.y,
+            rect.w + 20.0,
+            rect.h + 10.0,
+        );
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: to_d2d_color(color.with_alpha(0.28 * strength)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.55,
+                color: to_d2d_color(color.with_alpha(0.10 * strength)),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: to_d2d_color(color.with_alpha(0.0)),
+            },
+        ];
+        if let Ok(stop_col) = unsafe {
+            ID2D1RenderTarget::CreateGradientStopCollection(
+                &self.dev.d2d_context,
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )
+        } {
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: pt(rect.center_x(), rect.bottom() - 2.0),
+                gradientOriginOffset: pt(0.0, 0.0),
+                radiusX: (rect.w * 0.54).max(40.0),
+                radiusY: 11.0,
+            };
+            if let Ok(radial) = unsafe {
+                self.dev
+                    .d2d_context
+                    .CreateRadialGradientBrush(&props, None, &stop_col)
+            } {
+                let d2d_r = to_d2d_rect(spill);
+                unsafe {
+                    self.dev.d2d_context.FillRectangle(&d2d_r, &radial);
+                }
+            }
+        }
+    }
+
+    /// Garis rim bercahaya tipis di tepi kapsul notifikasi (digambar sesudah isi OLED agar tepi menyala tajam).
+    pub fn draw_notif_edge_bloom_rim(
+        &self,
+        rect: RectF,
+        radius: f32,
+        color: Rgba,
+        intensity: f32,
+        pulse: f32,
+    ) {
+        let strength = (intensity * pulse).clamp(0.0, 1.0);
+        if strength <= 0.015 {
+            return;
+        }
+        // Rim warna utama + kilau tipis putih hangat di bagian atas
+        self.stroke_rounded_rect(
+            rect,
+            radius,
+            1.25,
+            color.with_alpha((0.76 * strength).clamp(0.0, 0.92)),
+        );
+        let warm_highlight = Rgba {
+            r: (color.r * 0.65 + 0.35).clamp(0.0, 1.0),
+            g: (color.g * 0.65 + 0.35).clamp(0.0, 1.0),
+            b: (color.b * 0.65 + 0.35).clamp(0.0, 1.0),
+            a: (0.34 * strength).clamp(0.0, 0.55),
+        };
+        self.stroke_rounded_rect(rect.inset(0.8), (radius - 0.8).max(1.0), 0.7, warm_highlight);
+    }
+
+    /// Menjalankan closure di dalam lapisan Direct2D dengan klip sudut membulat & opasitas mulus (`0.0..=1.0`)
+    /// serta transformasi skala GPU dari titik tumpu `(pivot_x, pivot_y)` untuk morph buka/tutup Notch yang super halus.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_morph_layer<F: FnOnce()>(
+        &self,
+        clip_rect: RectF,
+        clip_radius: f32,
+        opacity: f32,
+        pivot_x: f32,
+        pivot_y: f32,
+        scale_x: f32,
+        scale_y: f32,
+        draw_fn: F,
+    ) {
+        let op = opacity.clamp(0.0, 1.0);
+        if op <= 0.01 {
+            return;
+        }
+        let d2d_clip = to_d2d_rect(clip_rect);
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_clip,
+            radiusX: clip_radius.max(0.0),
+            radiusY: clip_radius.max(0.0),
+        };
+        let geom = unsafe { self.dev.d2d_factory.CreateRoundedRectangleGeometry(&rr).ok() };
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: d2d_clip,
+            geometricMask: std::mem::ManuallyDrop::new(geom.map(Into::into)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: windows_numerics::Matrix3x2::identity(),
+            opacity: op,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        let sx = scale_x.clamp(0.1, 2.0);
+        let sy = scale_y.clamp(0.1, 2.0);
+        let mat = windows_numerics::Matrix3x2 {
+            M11: sx,
+            M12: 0.0,
+            M21: 0.0,
+            M22: sy,
+            M31: pivot_x - pivot_x * sx,
+            M32: pivot_y - pivot_y * sy,
+        };
+        unsafe {
+            self.dev.d2d_context.PushLayer(&params, None);
+            self.dev.d2d_context.SetTransform(&mat);
+        }
+        draw_fn();
+        unsafe {
+            self.dev
+                .d2d_context
+                .SetTransform(&windows_numerics::Matrix3x2::identity());
+            self.dev.d2d_context.PopLayer();
+            let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
+            let _ = std::mem::ManuallyDrop::into_inner(params.opacityBrush);
+        }
+    }
+
     /// Menggambar kontur Apple MacBook Notch dengan kuping cekung 4-busur menyatu bezel atas.
     pub fn draw_attached_notch(
         &self,
